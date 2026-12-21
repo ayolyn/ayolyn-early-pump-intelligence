@@ -1,0 +1,15 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, monospace;
+    background-color: #090b0f;
+    color: #e4e8f0;
+  }
+}
+
+.terminal-card {
+  @apply bg-[#10141c] border border-[#1f2633] rounded-lg;
+}
