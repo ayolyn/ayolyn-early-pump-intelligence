@@ -27,6 +27,7 @@ export const TokenAnalysisPage: React.FC<TokenAnalysisPageProps> = ({
 }) => {
   const [mintInput, setMintInput] = useState(selectedMint || '');
   const [copiedMint, setCopiedMint] = useState(false);
+  const [paperBuyMsg, setPaperBuyMsg] = useState<string | null>(null);
   const [detail, setDetail] = useState<TokenDetailData | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -97,6 +98,11 @@ export const TokenAnalysisPage: React.FC<TokenAnalysisPageProps> = ({
       {error && (
         <div className="terminal-card p-4 text-rose-400 font-mono text-xs">{error}</div>
       )}
+      {paperBuyMsg && (
+        <div className="terminal-card p-3 text-emerald-400 font-mono text-xs border-emerald-500/30">
+          {paperBuyMsg}
+        </div>
+      )}
 
       {!detail ? (
         <div className="terminal-card p-8 text-center text-zinc-500 font-mono text-xs">
@@ -135,6 +141,19 @@ export const TokenAnalysisPage: React.FC<TokenAnalysisPageProps> = ({
                 className="px-2.5 py-1 rounded border border-[#1f2633] text-xs font-mono text-zinc-300 hover:border-emerald-500"
               >
                 {copiedMint ? 'Copied CA ✓' : 'Copy CA'}
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const tr = await api.simulateQuickPaperBuy(detail.token.mint);
+                  setPaperBuyMsg(
+                    tr ? 'Simulated $5 paper buy opened! View in Paper Trading.' : 'Live USD quote unavailable.'
+                  );
+                  setTimeout(() => setPaperBuyMsg(null), 3500);
+                }}
+                className="px-2.5 py-1 rounded bg-sky-600/20 border border-sky-500/40 text-xs font-mono text-sky-300 hover:bg-sky-600/30"
+              >
+                + $5 Paper Buy
               </button>
               {onDraftAiPost && (
                 <button

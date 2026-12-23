@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { api } from '../api/client';
+import { api, getApiBase, setApiBase } from '../api/client';
 import { BackendConnectCard } from '../components/BackendConnectCard';
 import type { PublicSettings } from '../types';
 
@@ -197,6 +197,31 @@ export const SettingsPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      <details className="terminal-card p-4">
+        <summary className="text-xs font-mono text-zinc-400 cursor-pointer select-none">
+          Advanced: Custom Local / Cloud Scanner Backend (Optional — currently{' '}
+          {getApiBase() ? getApiBase() : 'Live Cloud Radar'})
+        </summary>
+        <div className="mt-3 space-y-2">
+          <BackendConnectCard
+            title="Optional Custom Python Scanner URL"
+            onConnected={() => window.location.reload()}
+          />
+          {getApiBase() && (
+            <button
+              type="button"
+              onClick={() => {
+                setApiBase('');
+                window.location.reload();
+              }}
+              className="text-xs font-mono text-amber-400 hover:underline"
+            >
+              Reset to default Live Cloud Radar (Zero-Setup Mode)
+            </button>
+          )}
+        </div>
+      </details>
     </form>
   );
 };
