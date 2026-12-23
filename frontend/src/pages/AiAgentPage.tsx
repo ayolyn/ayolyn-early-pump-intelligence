@@ -12,6 +12,27 @@ interface ChatItem {
 
 const DEFAULT_PRESETS: AiPreset[] = [
   {
+    id: 'latest_trends',
+    label: "What's Trending Now?",
+    platform: 'trend_chat',
+    tone: 'sharp_terminal',
+    prompt: "What are the latest trends and hottest coins on Pump.fun right now?",
+  },
+  {
+    id: 'latest_coins',
+    label: 'Latest Coins',
+    platform: 'latest_coins',
+    tone: 'analytical',
+    prompt: 'Show me the latest coins discovered with their market cap, buyers, and risk.',
+  },
+  {
+    id: 'safest_picks',
+    label: 'Top Low-Risk Picks',
+    platform: 'safest_picks',
+    tone: 'analytical',
+    prompt: 'Which live coins currently have the best opportunity score and lowest risk signals?',
+  },
+  {
     id: 'twitter_thread',
     label: 'X / Twitter Thread',
     platform: 'twitter_thread',
@@ -27,17 +48,10 @@ const DEFAULT_PRESETS: AiPreset[] = [
   },
   {
     id: 'telegram_call',
-    label: 'Telegram Channel Update',
+    label: 'Telegram Update',
     platform: 'telegram_call',
     tone: 'analytical',
-    prompt: 'Draft a clean Telegram community research update with key metrics, holder risk, and Solscan/Pump.fun links.',
-  },
-  {
-    id: 'daily_recap',
-    label: 'Daily Scanner Recap',
-    platform: 'daily_recap',
-    tone: 'educational',
-    prompt: 'Write a transparent daily recap of tokens scanned, risks filtered out, and simulated paper-trading stats.',
+    prompt: 'Draft a clean Telegram community research update with key metrics, liquidity risk, and Solscan/Pump.fun links.',
   },
   {
     id: 'short_hook',
@@ -146,10 +160,10 @@ export const AiAgentPage: React.FC<{ initialMint?: string | null }> = ({ initial
         <div>
           <h1 className="text-xl font-semibold flex items-center gap-2">
             <Sparkles className="w-5 h-5 text-emerald-400" />
-            <span>AI Copywriter & Post Agent</span>
+            <span>AYOLYN AI Assistant & Copywriter</span>
           </h1>
           <p className="text-xs text-zinc-400 mt-0.5">
-            Ask what to post in clean crypto-native style—grounded in your live Pump.fun scanner data
+            Ask what&apos;s trending, browse latest coins, check low-risk picks, or draft ready-to-post copy
           </p>
         </div>
         <span
@@ -286,7 +300,7 @@ export const AiAgentPage: React.FC<{ initialMint?: string | null }> = ({ initial
         <input
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
-          placeholder="Ask AYOLYN AI what to post (e.g. 'Write a short viral tweet about our top mover')..."
+          placeholder="Ask anything: 'What's trending?', 'Latest coins', 'Safest picks', or 'Write an X post'..."
           className="flex-1 bg-[#10141c] border border-[#1f2633] rounded-lg px-3.5 py-2.5 text-sm text-zinc-100 focus:outline-none focus:border-emerald-500"
         />
         <button

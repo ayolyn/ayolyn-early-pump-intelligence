@@ -443,6 +443,27 @@ function computeStrategyMetrics(trades: PaperTradeItem[]): StrategyMetrics {
 
 export const CLOUD_PRESETS: AiPreset[] = [
   {
+    id: 'latest_trends',
+    label: "What's Trending Now?",
+    platform: 'trend_chat',
+    tone: 'sharp_terminal',
+    prompt: "What are the latest trends and hottest coins on Pump.fun right now?",
+  },
+  {
+    id: 'latest_coins',
+    label: 'Latest Coins',
+    platform: 'latest_coins',
+    tone: 'analytical',
+    prompt: 'Show me the latest coins discovered with their market cap, buyers, and risk.',
+  },
+  {
+    id: 'safest_picks',
+    label: 'Top Low-Risk Picks',
+    platform: 'safest_picks',
+    tone: 'analytical',
+    prompt: 'Which live coins currently have the best opportunity score and lowest risk signals?',
+  },
+  {
     id: 'twitter_thread',
     label: 'X / Twitter Thread',
     platform: 'twitter_thread',
@@ -458,17 +479,10 @@ export const CLOUD_PRESETS: AiPreset[] = [
   },
   {
     id: 'telegram_call',
-    label: 'Telegram Channel Update',
+    label: 'Telegram Update',
     platform: 'telegram_call',
     tone: 'analytical',
     prompt: 'Draft a clean Telegram community research update with key metrics, liquidity risk, and Solscan/Pump.fun links.',
-  },
-  {
-    id: 'daily_recap',
-    label: 'Daily Scanner Recap',
-    platform: 'daily_recap',
-    tone: 'educational',
-    prompt: 'Write a transparent daily recap of live Solana tokens scanned and simulated paper-trading stats.',
   },
   {
     id: 'short_hook',
@@ -717,9 +731,100 @@ export const cloudRadar = {
       : 'N/A';
     const score = `${(t.opportunity_score ?? 0).toFixed(1)}/100`;
     const flags = chosen.riskFlags.length ? chosen.riskFlags.join(', ') : 'No critical flags';
+    const q = payload.prompt.toLowerCase();
+
+    const asksTrend =
+      payload.platform === 'trend_chat' ||
+      /\b(trend|trending|hot|hottest|narrative|meta|pumping|moving|mover|what'?s happening)\b/.test(q);
+    const asksLatest =
+      payload.platform === 'latest_coins' ||
+      /\b(latest|newest|new coin|recent|just launched|all coin|list)\b/.test(q);
+    const asksSafe =
+      payload.platform === 'safest_picks' ||
+      /\b(safe|safest|low risk|best pick|best coin|recommend|buy|top score)\b/.test(q);
+    const asksVirtual = /\b(virtual|paper|money|balance|how do i use|how to use)\b/.test(q);
 
     let reply = '';
-    if (payload.platform === 'twitter_post') {
+    if (asksVirtual) {
+      const trades = loadCloudTrades();
+      const openCount = trades.filter((x) => x.status === 'open').length;
+      reply =
+        `💡 HOW VIRTUAL PAPER TRADING WORKS ($0 REAL MONEY)\n\n` +
+        `• You start with $100.00 in fake/virtual cash—no wallet connection and zero real SOL spent.\n` +
+        `• Step 1: Go to "Live Discovery" and tap any coin that looks interesting.\n` +
+        `• Step 2: Check its Opportunity Score (70+ is strong) and Risk badge (aim for LOW or MODERATE RISK).\n` +
+        `• Step 3: Tap "+ $5 Paper Buy" to open a simulated $5 test trade.\n` +
+        `• Step 4: Watch it live in "Paper Trading" & "Performance"—it automatically simulates a -20% stop-loss and +40% take-profit using live prices.\n\n` +
+        `Your current open simulated trades: ${openCount}.`;
+    } else if (asksSafe) {
+      const safeList = records
+        .filter((r) => !r.item.hard_rejected && (r.item.opportunity_score ?? 0) >= 60)
+        .slice(0, 5);
+      const lines = (safeList.length ? safeList : records.slice(0, 5))
+        .map(
+          (r, i) =>
+            `${i + 1}. $${r.item.symbol} (${r.item.name}) — Score ${(r.item.opportunity_score ?? 0).toFixed(1)}/100 | ${r.item.risk_classification}\n` +
+            `   MCap: ${r.item.market_cap_usd ? `$${Math.round(r.item.market_cap_usd).toLocaleString()}` : 'N/A'} | Liq: ${r.pair.liquidity?.usd ? `$${Math.round(r.pair.liquidity.usd).toLocaleString()}` : 'N/A'} | Buys: ${r.item.unique_buyers}\n` +
+            `   CA: ${r.item.mint}`
+        )
+        .join('\n\n');
+      reply =
+        `🛡️ TOP SCREENED LOW/MODERATE-RISK PICKS (${ts})\n\n` +
+        `${lines}\n\n` +
+        `Tip: Tap any coin in Live Discovery → "+ $5 Paper Buy" to test it risk-free. DYOR, NFA.`;
+    } else if (asksLatest) {
+      const newest = [...records]
+        .sort((a, b) => a.item.token_age_seconds - b.item.token_age_seconds)
+        .slice(0, 6);
+      const lines = newest
+        .map((r, i) => {
+          const mins = Math.max(1, Math.round(r.item.token_age_seconds / 60));
+          return (
+            `${i + 1}. $${r.item.symbol} (${r.item.name}) · ~${mins}m ago\n` +
+            `   Score: ${(r.item.opportunity_score ?? 0).toFixed(1)}/100 | Buys: ${r.item.unique_buyers} | Vol: ${r.item.sol_volume.toFixed(1)} SOL | ${r.item.risk_classification}`
+          );
+        })
+        .join('\n\n');
+      reply =
+        `🆕 LATEST LIVE SOLANA / PUMP.FUN COINS (${ts})\n\n` +
+        `${lines}\n\n` +
+        `Total live coins tracked right now: ${records.length}. Ask me to "Write an X post" on any of them!`;
+    } else if (asksTrend) {
+      // Detect live narrative keywords across current token names/symbols
+      const stopWords = new Set(['the', 'coin', 'token', 'sol', 'solana', 'pump', 'fun', 'and', 'for', 'with', 'new']);
+      const wordCounts = new Map<string, number>();
+      for (const r of records) {
+        const words = `${r.item.name || ''} ${r.item.symbol || ''}`
+          .toLowerCase()
+          .replace(/[^a-z0-9\s]/g, ' ')
+          .split(/\s+/)
+          .filter((w) => w.length >= 3 && !stopWords.has(w));
+        for (const w of new Set(words)) {
+          wordCounts.set(w, (wordCounts.get(w) || 0) + 1);
+        }
+      }
+      const hotThemes = Array.from(wordCounts.entries())
+        .filter(([, c]) => c >= 2)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 4)
+        .map(([w, c]) => `#${w} (${c} coins)`);
+
+      const top5 = records
+        .slice(0, 5)
+        .map(
+          (r, i) =>
+            `${i + 1}. $${r.item.symbol} — Score ${(r.item.opportunity_score ?? 0).toFixed(1)}/100 | ${r.item.unique_buyers} buys | ${r.item.sol_volume.toFixed(1)} SOL | MCap ${r.item.market_cap_usd ? `$${Math.round(r.item.market_cap_usd).toLocaleString()}` : 'N/A'}`
+        )
+        .join('\n');
+
+      const oppCount = records.filter((r) => (r.item.opportunity_score ?? 0) >= 70).length;
+      reply =
+        `🔥 LIVE PUMP.FUN & SOLANA TREND BRIEF (${ts})\n\n` +
+        `• Active coins scanned: ${records.length} (${oppCount} scoring 70+ Opportunity)\n` +
+        `• Recurring meta / themes: ${hotThemes.length ? hotThemes.join(', ') : 'Mixed meme / AI / seasonal narratives'}\n\n` +
+        `Top 5 Live Movers Right Now:\n${top5}\n\n` +
+        `Want a ready-to-post X thread or Telegram update on #1 ($${t.symbol})? Just tap "X / Twitter Thread" above! DYOR, NFA.`;
+    } else if (payload.platform === 'twitter_post') {
       reply =
         `⚡ Live on AYOLYN Solana Radar: $${t.symbol} (${t.name})\n\n` +
         `• Buys: ${t.unique_buyers} | Vol: ${t.sol_volume.toFixed(2)} SOL\n` +
