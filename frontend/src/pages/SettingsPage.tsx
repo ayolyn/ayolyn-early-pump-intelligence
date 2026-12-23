@@ -1,15 +1,37 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../api/client';
+import { BackendConnectCard } from '../components/BackendConnectCard';
 import type { PublicSettings } from '../types';
 
 export const SettingsPage: React.FC = () => {
   const [settings, setSettings] = useState<PublicSettings | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
 
-  useEffect(() => {
-    api.getSettings().then(setSettings).catch(() => {});
+  const load = useCallback(() => {
+    api
+      .getSettings()
+      .then((res) => {
+        setSettings(res);
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : String(err));
+      });
   }, []);
 
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  if (error && !settings) {
+    return (
+      <div className="space-y-4">
+        <h1 className="text-xl font-semibold">Settings</h1>
+        <BackendConnectCard title="Backend Connection Settings" errorMessage={error} onConnected={load} />
+      </div>
+    );
+  }
   if (!settings) {
     return <div className="text-zinc-400 font-mono text-sm">Loading settings...</div>;
   }

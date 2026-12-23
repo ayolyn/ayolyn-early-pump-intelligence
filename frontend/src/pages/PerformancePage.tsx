@@ -11,20 +11,34 @@ import {
   YAxis,
 } from 'recharts';
 import { api } from '../api/client';
+import { BackendConnectCard } from '../components/BackendConnectCard';
 import { MetricCard } from '../components/MetricCard';
 import type { PerformanceReport } from '../types';
 
 export const PerformancePage: React.FC = () => {
   const [period, setPeriod] = useState<'all_time' | 'daily' | 'weekly' | 'monthly'>('all_time');
   const [report, setReport] = useState<PerformanceReport | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const load = React.useCallback(() => {
     api
       .getPerformance(period)
-      .then(setReport)
-      .catch(() => {});
+      .then((res) => {
+        setReport(res);
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : String(err));
+      });
   }, [period]);
 
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  if (error && !report) {
+    return <BackendConnectCard title="Performance Analytics — Backend Offline" errorMessage={error} onConnected={load} />;
+  }
   if (!report) {
     return <div className="text-zinc-400 font-mono text-sm">Loading performance analytics...</div>;
   }

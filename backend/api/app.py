@@ -39,6 +39,7 @@ def create_app(
     app.add_middleware(
         CORSMiddleware,
         allow_origins=orchestrator.settings.cors_origin_list,
+        allow_origin_regex=r"https://.*\.vercel\.app",
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],

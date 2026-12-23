@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../api/client';
+import { BackendConnectCard } from '../components/BackendConnectCard';
 import { MetricCard } from '../components/MetricCard';
 import type { OverviewData } from '../types';
 
@@ -7,32 +8,34 @@ export const OverviewPage: React.FC = () => {
   const [data, setData] = useState<OverviewData | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    const load = () =>
-      api
-        .getOverview()
-        .then((res) => {
-          if (active) {
-            setData(res);
-            setError(null);
-          }
-        })
-        .catch((err) => {
-          if (active) setError(err.message);
-        });
-    load();
-    const id = setInterval(load, 3000);
-    return () => {
-      active = false;
-      clearInterval(id);
-    };
+  const load = useCallback(() => {
+    api
+      .getOverview()
+      .then((res) => {
+        setData(res);
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : String(err));
+      });
   }, []);
 
-  if (error) {
+  useEffect(() => {
+    load();
+    const id = setInterval(load, 3000);
+    return () => clearInterval(id);
+  }, [load]);
+
+  if (error && !data) {
     return (
-      <div className="terminal-card p-6 text-rose-400 font-mono text-sm">
-        Failed to connect to local API: {error}
+      <div className="space-y-4">
+        <div>
+          <h1 className="text-xl font-semibold">System Overview</h1>
+          <p className="text-xs text-zinc-400 mt-0.5">
+            Real-time Pump.fun early discovery and simulated paper-trading telemetry
+          </p>
+        </div>
+        <BackendConnectCard errorMessage={error} onConnected={load} />
       </div>
     );
   }

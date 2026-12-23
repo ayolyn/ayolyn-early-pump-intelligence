@@ -1,28 +1,34 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../api/client';
+import { BackendConnectCard } from '../components/BackendConnectCard';
 import { MetricCard } from '../components/MetricCard';
 import type { SystemHealthData } from '../types';
 
 export const SystemHealthPage: React.FC = () => {
   const [health, setHealth] = useState<SystemHealthData | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    const load = () =>
-      api
-        .getHealth()
-        .then((res) => {
-          if (active) setHealth(res);
-        })
-        .catch(() => {});
-    load();
-    const id = setInterval(load, 5000);
-    return () => {
-      active = false;
-      clearInterval(id);
-    };
+  const load = useCallback(() => {
+    api
+      .getHealth()
+      .then((res) => {
+        setHealth(res);
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : String(err));
+      });
   }, []);
 
+  useEffect(() => {
+    load();
+    const id = setInterval(load, 5000);
+    return () => clearInterval(id);
+  }, [load]);
+
+  if (error && !health) {
+    return <BackendConnectCard title="System Health — Backend Offline" errorMessage={error} onConnected={load} />;
+  }
   if (!health) {
     return <div className="text-zinc-400 font-mono text-sm">Loading system health...</div>;
   }

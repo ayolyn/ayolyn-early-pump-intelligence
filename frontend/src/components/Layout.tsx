@@ -154,7 +154,7 @@ export const Layout: React.FC<LayoutProps> = ({
       </aside>
 
       {/* Main Content (extra bottom padding on mobile for sticky tab bar) */}
-      <main className="flex-1 p-3.5 sm:p-5 md:p-6 pb-20 md:pb-6 overflow-x-hidden">{children}</main>
+      <main className="flex-1 p-3.5 sm:p-5 md:p-6 pb-24 md:pb-6 overflow-x-hidden">{children}</main>
 
       {/* Mobile Sticky Bottom Tab Bar */}
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-[#0d1118]/95 backdrop-blur border-t border-[#1f2633] grid grid-cols-5">

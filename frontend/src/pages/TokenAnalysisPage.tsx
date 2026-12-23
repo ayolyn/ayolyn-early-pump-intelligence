@@ -17,13 +17,16 @@ import type { TokenDetailData } from '../types';
 interface TokenAnalysisPageProps {
   selectedMint: string | null;
   onSelectMint: (mint: string) => void;
+  onDraftAiPost?: (mint: string) => void;
 }
 
 export const TokenAnalysisPage: React.FC<TokenAnalysisPageProps> = ({
   selectedMint,
   onSelectMint,
+  onDraftAiPost,
 }) => {
   const [mintInput, setMintInput] = useState(selectedMint || '');
+  const [copiedMint, setCopiedMint] = useState(false);
   const [detail, setDetail] = useState<TokenDetailData | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -121,6 +124,26 @@ export const TokenAnalysisPage: React.FC<TokenAnalysisPageProps> = ({
               )}
               {detail.risk_assessment && (
                 <RiskBadge classification={detail.risk_assessment.classification} />
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(detail.token.mint).catch(() => {});
+                  setCopiedMint(true);
+                  setTimeout(() => setCopiedMint(false), 1800);
+                }}
+                className="px-2.5 py-1 rounded border border-[#1f2633] text-xs font-mono text-zinc-300 hover:border-emerald-500"
+              >
+                {copiedMint ? 'Copied CA ✓' : 'Copy CA'}
+              </button>
+              {onDraftAiPost && (
+                <button
+                  type="button"
+                  onClick={() => onDraftAiPost(detail.token.mint)}
+                  className="px-2.5 py-1 rounded bg-emerald-600/20 border border-emerald-500/40 text-xs font-mono text-emerald-300 hover:bg-emerald-600/30"
+                >
+                  ✨ Draft AI Post
+                </button>
               )}
               <a
                 href={detail.token.solscan_url}

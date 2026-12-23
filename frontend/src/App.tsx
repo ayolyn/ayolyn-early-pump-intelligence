@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { api } from './api/client';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { Layout, type PageKey } from './components/Layout';
 
 const OverviewPage = lazy(() =>
@@ -48,30 +49,41 @@ export default function App() {
     setActivePage('analysis');
   };
 
+  const handleDraftAiPost = (mint: string) => {
+    setSelectedMint(mint);
+    setActivePage('ai');
+  };
+
   return (
-    <Layout
-      activePage={activePage}
-      onNavigate={setActivePage}
-      scannerConnected={scannerConnected}
-    >
-      <Suspense
-        fallback={
-          <div className="terminal-card p-6 text-xs font-mono text-zinc-400">
-            Loading module...
-          </div>
-        }
+    <ErrorBoundary>
+      <Layout
+        activePage={activePage}
+        onNavigate={setActivePage}
+        scannerConnected={scannerConnected}
       >
-        {activePage === 'overview' && <OverviewPage />}
-        {activePage === 'discovery' && <LiveDiscoveryPage onSelectToken={handleSelectToken} />}
-        {activePage === 'ai' && <AiAgentPage />}
-        {activePage === 'analysis' && (
-          <TokenAnalysisPage selectedMint={selectedMint} onSelectMint={setSelectedMint} />
-        )}
-        {activePage === 'paper' && <PaperTradingPage />}
-        {activePage === 'performance' && <PerformancePage />}
-        {activePage === 'settings' && <SettingsPage />}
-        {activePage === 'health' && <SystemHealthPage />}
-      </Suspense>
-    </Layout>
+        <Suspense
+          fallback={
+            <div className="terminal-card p-6 text-xs font-mono text-zinc-400">
+              Loading module...
+            </div>
+          }
+        >
+          {activePage === 'overview' && <OverviewPage />}
+          {activePage === 'discovery' && <LiveDiscoveryPage onSelectToken={handleSelectToken} />}
+          {activePage === 'ai' && <AiAgentPage initialMint={selectedMint} />}
+          {activePage === 'analysis' && (
+            <TokenAnalysisPage
+              selectedMint={selectedMint}
+              onSelectMint={setSelectedMint}
+              onDraftAiPost={handleDraftAiPost}
+            />
+          )}
+          {activePage === 'paper' && <PaperTradingPage />}
+          {activePage === 'performance' && <PerformancePage />}
+          {activePage === 'settings' && <SettingsPage />}
+          {activePage === 'health' && <SystemHealthPage />}
+        </Suspense>
+      </Layout>
+    </ErrorBoundary>
   );
 }

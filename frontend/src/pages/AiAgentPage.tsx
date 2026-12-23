@@ -10,11 +10,49 @@ interface ChatItem {
   meta?: string;
 }
 
-export const AiAgentPage: React.FC = () => {
-  const [presets, setPresets] = useState<AiPreset[]>([]);
+const DEFAULT_PRESETS: AiPreset[] = [
+  {
+    id: 'twitter_thread',
+    label: 'X / Twitter Thread',
+    platform: 'twitter_thread',
+    tone: 'sharp_terminal',
+    prompt: 'Write a crisp 4-part X thread breaking down the top early Pump.fun mover right now with on-chain proof and risk notes.',
+  },
+  {
+    id: 'twitter_post',
+    label: 'Single X Post',
+    platform: 'twitter_post',
+    tone: 'sharp_terminal',
+    prompt: 'Write a punchy single X post (<280 chars) highlighting the most interesting early Pump.fun signal right now.',
+  },
+  {
+    id: 'telegram_call',
+    label: 'Telegram Channel Update',
+    platform: 'telegram_call',
+    tone: 'analytical',
+    prompt: 'Draft a clean Telegram community research update with key metrics, holder risk, and Solscan/Pump.fun links.',
+  },
+  {
+    id: 'daily_recap',
+    label: 'Daily Scanner Recap',
+    platform: 'daily_recap',
+    tone: 'educational',
+    prompt: 'Write a transparent daily recap of tokens scanned, risks filtered out, and simulated paper-trading stats.',
+  },
+  {
+    id: 'short_hook',
+    label: 'TikTok / Reels Hook',
+    platform: 'short_hook',
+    tone: 'hype_clean',
+    prompt: 'Write a 30-second short-form video script & hook explaining what our live Pump.fun radar just caught.',
+  },
+];
+
+export const AiAgentPage: React.FC<{ initialMint?: string | null }> = ({ initialMint }) => {
+  const [presets, setPresets] = useState<AiPreset[]>(DEFAULT_PRESETS);
   const [geminiConfigured, setGeminiConfigured] = useState(false);
   const [tokens, setTokens] = useState<TokenListItem[]>([]);
-  const [selectedMint, setSelectedMint] = useState<string>('');
+  const [selectedMint, setSelectedMint] = useState<string>(initialMint || '');
   const [platform, setPlatform] = useState<string>('twitter_thread');
   const [tone, setTone] = useState<string>('sharp_terminal');
   const [prompt, setPrompt] = useState<string>('');
@@ -193,7 +231,7 @@ export const AiAgentPage: React.FC = () => {
       </div>
 
       {/* Chat Output Stream */}
-      <div className="terminal-card p-4 space-y-3 min-h-[320px] max-h-[55vh] overflow-y-auto">
+      <div className="terminal-card p-4 space-y-3 min-h-[260px] max-h-[42vh] sm:max-h-[55vh] overflow-y-auto">
         {messages.map((m) => (
           <div
             key={m.id}
