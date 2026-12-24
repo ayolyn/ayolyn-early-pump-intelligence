@@ -1,0 +1,40 @@
+name: AYOLYN 24/7 Telegram Pump.fun Alerts
+
+on:
+  schedule:
+    # Runs automatically every 5 minutes on GitHub's cloud servers (no PC needed!)
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+jobs:
+  scan-and-alert:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install lightweight HTTP client
+        run: pip install httpx
+
+      - name: Restore deduplication cache
+        uses: actions/cache@v4
+        with:
+          path: .alert_state
+          key: ayolyn-sent-mints-${{ github.run_id }}
+          restore-keys: |
+            ayolyn-sent-mints-
+
+      - name: Run live Pump.fun scan & send urgent Telegram alerts
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          CLOUD_ALERT_MIN_SCORE: '75'
+          CLOUD_ALERT_MIN_BS_RATIO: '1.5'
+          CLOUD_ALERT_MIN_LIQ_USD: '5000'
+          CLOUD_ALERT_MAX_PER_RUN: '2'
+        run: python backend/cloud_alert_job.py
