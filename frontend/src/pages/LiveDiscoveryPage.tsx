@@ -169,7 +169,18 @@ export const LiveDiscoveryPage: React.FC<LiveDiscoveryPageProps> = ({ onSelectTo
                   <div className="text-zinc-200">{fmtUsd(t.market_cap_usd)}</div>
                 </div>
               </div>
-              <RiskBadge classification={t.risk_classification} />
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <RiskBadge classification={t.risk_classification} />
+                    <a
+                      href={`https://pump.fun/coin/${t.mint}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className="text-[11px] font-mono text-emerald-400 hover:underline"
+                    >
+                      Pump.fun ↗
+                    </a>
+                  </div>
             </div>
           ))
         )}
@@ -229,7 +240,18 @@ export const LiveDiscoveryPage: React.FC<LiveDiscoveryPageProps> = ({ onSelectTo
                     <ScoreBadge score={t.opportunity_score} classification={t.score_classification} />
                   </td>
                   <td className="py-2.5 px-4">
+                        <div className="flex items-center justify-between gap-2 pt-1">
                     <RiskBadge classification={t.risk_classification} />
+                    <a
+                      href={`https://pump.fun/coin/${t.mint}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className="text-[11px] font-mono text-emerald-400 hover:underline"
+                    >
+                      Pump.fun ↗
+                    </a>
+                  </div>
                   </td>
                 </tr>
               ))

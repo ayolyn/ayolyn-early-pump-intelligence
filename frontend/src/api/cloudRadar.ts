@@ -21,6 +21,7 @@ import type {
   TokenDetailData,
   TokenListItem,
 } from '../types';
+import { checkAndDispatchUrgentAlerts } from './alertsClient';
 
 const DEX_PROFILES_URL = 'https://api.dexscreener.com/token-profiles/latest/v1';
 const DEX_TOKENS_URL = 'https://api.dexscreener.com/tokens/v1/solana';
@@ -237,6 +238,7 @@ async function fetchLiveCloudTokens(force = false): Promise<CloudTokenRecord[]> 
     cachedAt = now;
     lastFetchError = null;
     updateOpenCloudTrades(records);
+    void checkAndDispatchUrgentAlerts(records.map((r) => r.item));
     return records;
   } catch (err: unknown) {
     lastFetchError = err instanceof Error ? err.message : String(err);
@@ -826,10 +828,11 @@ export const cloudRadar = {
         `Want a ready-to-post X thread or Telegram update on #1 ($${t.symbol})? Just tap "X / Twitter Thread" above! DYOR, NFA.`;
     } else if (payload.platform === 'twitter_post') {
       reply =
-        `⚡ Live on AYOLYN Solana Radar: $${t.symbol} (${t.name})\n\n` +
+        `⚡ Live on Pump.fun Radar (AYOLYN): $${t.symbol} (${t.name})\n\n` +
         `• Buys: ${t.unique_buyers} | Vol: ${t.sol_volume.toFixed(2)} SOL\n` +
         `• MCap: ${mcap} | Liquidity: ${liq}\n` +
         `• Risk: ${t.risk_classification} | Score: ${score}\n\n` +
+        `🟣 Pump.fun: https://pump.fun/coin/${t.mint}\n` +
         `CA: ${t.mint}\n` +
         `Automated on-chain research — DYOR, NFA.`;
     } else if (payload.platform === 'telegram_call') {

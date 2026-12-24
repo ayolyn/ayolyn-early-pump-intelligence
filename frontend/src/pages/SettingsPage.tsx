@@ -1,4 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { Bell, Send } from 'lucide-react';
+import {
+  loadAlertConfig,
+  playAlertBeep,
+  saveAlertConfig,
+  sendTelegramDirect,
+  type AlertConfig,
+} from '../api/alertsClient';
 import { api, getApiBase, setApiBase } from '../api/client';
 import { BackendConnectCard } from '../components/BackendConnectCard';
 import type { PublicSettings } from '../types';
@@ -7,6 +15,9 @@ export const SettingsPage: React.FC = () => {
   const [settings, setSettings] = useState<PublicSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
+  const [alertCfg, setAlertCfg] = useState<AlertConfig>(() => loadAlertConfig());
+  const [tgStatus, setTgStatus] = useState<string | null>(null);
+  const [sendingTest, setSendingTest] = useState(false);
 
   const load = useCallback(() => {
     api
@@ -80,6 +91,161 @@ export const SettingsPage: React.FC = () => {
       {savedMsg && (
         <div className="terminal-card p-3 text-xs font-mono text-emerald-400">{savedMsg}</div>
       )}
+
+      {/* Instant Telegram & Browser Urgent Alert Setup (Works directly on Vercel!) */}
+      <div className="terminal-card p-4 space-y-3 border-emerald-500/30">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-emerald-400 flex items-center gap-2">
+            <Bell className="w-4 h-4" />
+            <span>Urgent High-Conviction Alerts (Telegram + Browser Sound)</span>
+          </h2>
+          <button
+            type="button"
+            disabled={sendingTest}
+            onClick={async () => {
+              saveAlertConfig(alertCfg);
+              setSendingTest(true);
+              setTgStatus(null);
+              if (alertCfg.soundEnabled) playAlertBeep();
+              const res = await sendTelegramDirect(
+                alertCfg.botToken,
+                alertCfg.chatId,
+                '🚨 AYOLYN EARLY PUMP INTELLIGENCE\n\n✅ Test alert connected! You will receive urgent Pump.fun alerts here whenever a high-score, low/moderate-risk coin qualifies.\n\nDYOR — research alerts only.'
+              );
+              setSendingTest(false);
+              setTgStatus(
+                res.ok
+                  ? '✅ Test alert delivered to your Telegram!'
+                  : `❌ Telegram error: ${res.error}`
+              );
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-medium text-white"
+          >
+            <Send className="w-3.5 h-3.5" />
+            <span>{sendingTest ? 'Sending...' : 'Send Test Telegram Alert'}</span>
+          </button>
+        </div>
+
+        <p className="text-xs text-zinc-400">
+          Get pinged on Telegram the moment a coin scores {alertCfg.minScore}+ with clean risk signals.
+          Create a free bot via <span className="font-mono text-zinc-200">@BotFather</span> and get your Chat ID via{' '}
+          <span className="font-mono text-zinc-200">@userinfobot</span>. Saved locally in your browser.
+        </p>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <label className="block text-xs">
+            <span className="text-zinc-400">Telegram Bot Token</span>
+            <input
+              type="password"
+              value={alertCfg.botToken}
+              onChange={(e) => {
+                const next = { ...alertCfg, botToken: e.target.value };
+                setAlertCfg(next);
+                saveAlertConfig(next);
+              }}
+              placeholder="123456789:ABCdefGHIjklMNO..."
+              className="mt-1 w-full bg-[#0b0e14] border border-[#1f2633] rounded px-2.5 py-1.5 font-mono text-zinc-100"
+            />
+          </label>
+
+          <label className="block text-xs">
+            <span className="text-zinc-400">Telegram Chat ID</span>
+            <input
+              type="text"
+              value={alertCfg.chatId}
+              onChange={(e) => {
+                const next = { ...alertCfg, chatId: e.target.value };
+                setAlertCfg(next);
+                saveAlertConfig(next);
+              }}
+              placeholder="e.g. 5829104721"
+              className="mt-1 w-full bg-[#0b0e14] border border-[#1f2633] rounded px-2.5 py-1.5 font-mono text-zinc-100"
+            />
+          </label>
+
+          <label className="block text-xs">
+            <span className="text-zinc-400">Minimum Opportunity Score to Alert (0–100)</span>
+            <input
+              type="number"
+              min={50}
+              max={99}
+              value={alertCfg.minScore}
+              onChange={(e) => {
+                const next = { ...alertCfg, minScore: Number(e.target.value) };
+                setAlertCfg(next);
+                saveAlertConfig(next);
+              }}
+              className="mt-1 w-full bg-[#0b0e14] border border-[#1f2633] rounded px-2.5 py-1.5 font-mono text-zinc-100"
+            />
+          </label>
+
+          <label className="block text-xs">
+            <span className="text-zinc-400">Minimum Buy/Sell Ratio</span>
+            <input
+              type="number"
+              step={0.1}
+              min={1}
+              max={10}
+              value={alertCfg.minBuySellRatio}
+              onChange={(e) => {
+                const next = { ...alertCfg, minBuySellRatio: Number(e.target.value) };
+                setAlertCfg(next);
+                saveAlertConfig(next);
+              }}
+              className="mt-1 w-full bg-[#0b0e14] border border-[#1f2633] rounded px-2.5 py-1.5 font-mono text-zinc-100"
+            />
+          </label>
+        </div>
+
+        <div className="flex flex-wrap gap-4 pt-1 text-xs text-zinc-300">
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={alertCfg.telegramEnabled}
+              onChange={(e) => {
+                const next = { ...alertCfg, telegramEnabled: e.target.checked };
+                setAlertCfg(next);
+                saveAlertConfig(next);
+              }}
+            />
+            Auto-Send Urgent Telegram Alerts
+          </label>
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={alertCfg.soundEnabled}
+              onChange={(e) => {
+                const next = { ...alertCfg, soundEnabled: e.target.checked };
+                setAlertCfg(next);
+                saveAlertConfig(next);
+              }}
+            />
+            Play Alert Sound
+          </label>
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={alertCfg.browserAlertsEnabled}
+              onChange={async (e) => {
+                const checked = e.target.checked;
+                if (checked && 'Notification' in window && Notification.permission === 'default') {
+                  await Notification.requestPermission().catch(() => {});
+                }
+                const next = { ...alertCfg, browserAlertsEnabled: checked };
+                setAlertCfg(next);
+                saveAlertConfig(next);
+              }}
+            />
+            Browser Push Notifications
+          </label>
+        </div>
+
+        {tgStatus && (
+          <div className="text-xs font-mono text-emerald-300 bg-[#0b0e14] p-2.5 rounded border border-[#1f2633]">
+            {tgStatus}
+          </div>
+        )}
+      </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div className="terminal-card p-4 space-y-3">
