@@ -712,9 +712,40 @@ export const cloudRadar = {
     mint?: string | null;
   }): Promise<AiChatResponse> {
     const records = await fetchLiveCloudTokens();
-    const chosen =
-      (payload.mint ? records.find((r) => r.item.mint === payload.mint) : undefined) || records[0];
     const ts = new Date().toUTCString().replace('GMT', 'UTC');
+
+    // 1. Check if the user pasted a Telegram alert or Solana CA directly inside their prompt!
+    const mintMatches = payload.prompt.match(/\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/g) || [];
+    const pastedMint =
+      mintMatches.find((m) => m.endsWith('pump')) ||
+      mintMatches.find((m) => m.length >= 36) ||
+      null;
+    const effectiveMint = pastedMint || payload.mint || null;
+
+    let chosen = effectiveMint
+      ? records.find((r) => r.item.mint === effectiveMint)
+      : undefined;
+
+    // If user pasted a mint that isn't in the current top 30 cache, fetch it LIVE from DexScreener!
+    if (!chosen && effectiveMint) {
+      try {
+        const res = await fetch(`${DEX_TOKENS_URL}/${effectiveMint}`);
+        if (res.ok) {
+          const pairs = (await res.json()) as DexPair[];
+          if (Array.isArray(pairs) && pairs.length > 0) {
+            const best = pairs.reduce((b, c) =>
+              (c.liquidity?.usd ?? 0) > (b.liquidity?.usd ?? 0) ? c : b
+            );
+            const rec = scoreDexPair(best);
+            if (rec) chosen = rec;
+          }
+        }
+      } catch {
+        // fallback below
+      }
+    }
+
+    if (!chosen) chosen = records[0];
 
     if (!chosen) {
       return {
@@ -728,26 +759,81 @@ export const cloudRadar = {
 
     const t = chosen.item;
     const mcap = t.market_cap_usd ? `$${Math.round(t.market_cap_usd).toLocaleString()}` : 'N/A';
-    const liq = chosen.pair.liquidity?.usd
-      ? `$${Math.round(chosen.pair.liquidity.usd).toLocaleString()}`
-      : 'N/A';
+    const liqNum = chosen.pair.liquidity?.usd ?? 0;
+    const liq = liqNum > 0 ? `$${Math.round(liqNum).toLocaleString()}` : 'N/A';
     const score = `${(t.opportunity_score ?? 0).toFixed(1)}/100`;
     const flags = chosen.riskFlags.length ? chosen.riskFlags.join(', ') : 'No critical flags';
     const q = payload.prompt.toLowerCase();
 
+    // Detect explicit intent from user message (prioritize callout & PnL when a mint/alert was pasted!)
+    const asksPnl =
+      /\b(profit|loss|pnl|if i buy|place a buy|net profit|how much will i make|calculate|roi)\b/.test(q);
+    const asksCallout =
+      /\b(callout|call out|write.*post|proper call|shill|caption|announcement)\b/.test(q) ||
+      Boolean(pastedMint && !asksPnl);
     const asksTrend =
-      payload.platform === 'trend_chat' ||
-      /\b(trend|trending|hot|hottest|narrative|meta|pumping|moving|mover|what'?s happening)\b/.test(q);
+      !pastedMint &&
+      (payload.platform === 'trend_chat' ||
+        /\b(trend|trending|hot|hottest|narrative|meta|pumping|moving|mover|what'?s happening)\b/.test(q));
     const asksLatest =
-      payload.platform === 'latest_coins' ||
-      /\b(latest|newest|new coin|recent|just launched|all coin|list)\b/.test(q);
+      !pastedMint &&
+      (payload.platform === 'latest_coins' ||
+        /\b(latest|newest|new coin|recent|just launched|all coin|list)\b/.test(q));
     const asksSafe =
-      payload.platform === 'safest_picks' ||
-      /\b(safe|safest|low risk|best pick|best coin|recommend|buy|top score)\b/.test(q);
-    const asksVirtual = /\b(virtual|paper|money|balance|how do i use|how to use)\b/.test(q);
+      !pastedMint &&
+      (payload.platform === 'safest_picks' ||
+        /\b(safe|safest|low risk|best pick|best coin|recommend|top score)\b/.test(q));
+    const asksVirtual = !pastedMint && !asksPnl && /\b(virtual|paper|how do i use|how to use)\b/.test(q);
 
     let reply = '';
-    if (asksVirtual) {
+    if (asksPnl) {
+      const amtMatch =
+        payload.prompt.match(/\$\s*(\d+(?:\.\d+)?)/i) ||
+        payload.prompt.match(/\b(\d+(?:\.\d+)?)\s*(?:usd|dollars?|bucks?)\b/i) ||
+        payload.prompt.match(/\bbuy\s+(\d+(?:\.\d+)?)\b/i);
+      const amountUsd = amtMatch ? Math.min(100000, Math.max(1, Number(amtMatch[1]))) : 5;
+      const impactRate = liqNum > 0 ? Math.min(0.2, 0.5 * (amountUsd / liqNum)) : 0.02;
+      const entryCost = 0.025 + impactRate;
+      const exitCost = 0.025 + impactRate;
+      const netIn = amountUsd * (1 - entryCost);
+      const scenarios = [
+        { label: 'Stop-Loss (-20%)', mult: 0.8 },
+        { label: 'Breakeven (1.0x)', mult: 1.0 },
+        { label: 'Quick TP (+40%)', mult: 1.4 },
+        { label: '2x Move (+100%)', mult: 2.0 },
+        { label: '5x Runner (+400%)', mult: 5.0 },
+        { label: '10x Runner (+900%)', mult: 10.0 },
+      ];
+      const rows = scenarios.map((s) => {
+        const netOut = netIn * s.mult * (1 - exitCost);
+        const pnl = netOut - amountUsd;
+        const targetMcap = t.market_cap_usd
+          ? ` (needs MCap $${Math.round(t.market_cap_usd * s.mult).toLocaleString()})`
+          : '';
+        return `• ${s.label}: ${pnl >= 0 ? '+' : ''}$${pnl.toFixed(2)} net → $${netOut.toFixed(2)}${targetMcap}`;
+      });
+      reply =
+        `📊 LIVE NET PROFIT / LOSS ESTIMATE: $${t.symbol} (${t.name})\n\n` +
+        `Simulated Buy Size: $${amountUsd.toFixed(2)} (after ~${((entryCost + exitCost) * 100).toFixed(1)}% est. round-trip fees + slippage)\n` +
+        `Live MCap: ${mcap} | Liquidity: ${liq} | Risk: ${t.risk_classification}\n\n` +
+        `${rows.join('\n')}\n\n` +
+        `🟣 Pump.fun: https://pump.fun/coin/${t.mint}\n` +
+        `🔎 Solscan: https://solscan.io/token/${t.mint}\n\n` +
+        `Simulated estimate only — DYOR, not financial advice.`;
+    } else if (asksCallout) {
+      const ratio = t.buy_sell_ratio !== null ? `${t.buy_sell_ratio.toFixed(2)}x` : 'Active';
+      reply =
+        `🚨 PUMP.FUN CALLOUT — $${t.symbol} (${t.name})\n\n` +
+        `Fresh momentum showing up on our live Solana radar right now:\n\n` +
+        `• Market Cap: ${mcap} | Liquidity: ${liq}\n` +
+        `• Buyer Flow: ${t.unique_buyers} buys vs ${t.unique_sellers} sells (${ratio})\n` +
+        `• Volume: ${t.sol_volume.toFixed(1)} SOL | Risk: ${t.risk_classification}\n` +
+        `• AYOLYN Score: ${score}\n\n` +
+        `CA:\n${t.mint}\n\n` +
+        `🟣 Trade / Chart on Pump.fun:\nhttps://pump.fun/coin/${t.mint}\n` +
+        `🔎 Verify Holders on Solscan:\nhttps://solscan.io/token/${t.mint}\n\n` +
+        `Always size small & check top holders before entering. DYOR, NFA.`;
+    } else if (asksVirtual) {
       const trades = loadCloudTrades();
       const openCount = trades.filter((x) => x.status === 'open').length;
       reply =
