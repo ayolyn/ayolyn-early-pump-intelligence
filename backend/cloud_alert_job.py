@@ -194,9 +194,32 @@ def main() -> int:
             if not bot_token or not chat_id:
                 print("Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID secrets; skipping send.")
                 break
+            mint = c["mint"]
+            reply_markup = {
+                "inline_keyboard": [
+                    [
+                        {"text": "💰 $5 PnL", "callback_data": f"pnl5:{mint}"},
+                        {"text": "💵 $10 PnL", "callback_data": f"pnl10:{mint}"},
+                        {"text": "🔄 Refresh", "callback_data": f"ref:{mint}"},
+                    ],
+                    [
+                        {"text": "📢 Callout", "callback_data": f"call:{mint}"},
+                        {"text": "🔍 Deep Risk", "callback_data": f"risk:{mint}"},
+                    ],
+                    [
+                        {"text": "🟣 Pump.fun", "url": f"https://pump.fun/coin/{mint}"},
+                        {"text": "🔎 Solscan", "url": f"https://solscan.io/token/{mint}"},
+                    ],
+                ]
+            }
             resp = client.post(
                 f"https://api.telegram.org/bot{bot_token}/sendMessage",
-                json={"chat_id": chat_id, "text": msg, "disable_web_page_preview": True},
+                json={
+                    "chat_id": chat_id,
+                    "text": msg,
+                    "disable_web_page_preview": True,
+                    "reply_markup": reply_markup,
+                },
             )
             if resp.status_code == 200 and (resp.json().get("ok") is True):
                 print(f"Sent Telegram alert for ${c['symbol']} ({c['score']}/100)")
