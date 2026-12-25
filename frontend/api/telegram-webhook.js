@@ -1,14 +1,17 @@
 /**
- * 24/7 Interactive Telegram Research & Intelligence Bot (Vercel Serverless Function)
+ * 24/7 Interactive Telegram AI Research Bot v4 (Vercel Serverless Function)
  * Endpoint: https://ayolyn-early-pump-intelligence.vercel.app/api/telegram-webhook
  *
- * Capabilities:
- * - Native Telegram "typing..." indicator while researching live on-chain & market data
- * - Answers ANY natural question (e.g. "If I'm looking to 3x my $2 which coin will that be now?")
- *   by fetching live Solana/Pump.fun pairs + running parallel RugCheck on-chain risk scans
- * - Optional Gemini 2.5 Flash LLM reasoning when GEMINI_API_KEY is set in Vercel Env Vars
- * - 1-Tap Inline Buttons on every alert & reply ($5 PnL, $10 PnL, Callout, Deep Risk, Refresh)
- * - Strictly research & simulated estimates only ($0 real auto-trading; never guarantees returns).
+ * Answers EXACTLY what you ask — short, direct, and grounded in live Solana data:
+ * - Direct link / CA requests ("give me dsi pump link")
+ * - Direct price / MCap / liquidity checks ("what's dsi mcap")
+ * - Side-by-side coin comparisons ("compare dsi vs racct")
+ * - Focused entry / safety verdicts ("should I buy dsi now?")
+ * - Exact PnL & multiple math ("if I want to 3x my $2")
+ * - Clean Pump.fun callouts ("write a callout for dsi")
+ * - Full conversational AI reasoning via Gemini 2.5 Flash whenever GEMINI_API_KEY is set in Vercel
+ * - 1-Tap Inline Buttons ($5 PnL, $10 PnL, Callout, Deep Risk, Refresh, Pump.fun, Solscan, Chart)
+ * - Strictly research & simulated estimates only ($0 real auto-trading).
  */
 
 const DEX_PROFILES_URL = 'https://api.dexscreener.com/token-profiles/latest/v1';
@@ -16,6 +19,18 @@ const DEX_TOKENS_URL = 'https://api.dexscreener.com/tokens/v1/solana';
 const DEX_SEARCH_URL = 'https://api.dexscreener.com/latest/dex/search';
 const RUGCHECK_SUMMARY_URL = 'https://api.rugcheck.xyz/v1/tokens';
 const SOLANA_MINT_RE = /\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/g;
+
+const STOP_WORDS = new Set([
+  'give', 'me', 'the', 'a', 'an', 'of', 'for', 'to', 'on', 'in', 'is', 'my', 'your', 'it',
+  'pump', 'pumpfun', 'fun', 'link', 'url', 'ca', 'contract', 'address', 'mint', 'chart',
+  'solscan', 'dex', 'dexscreener', 'coin', 'token', 'please', 'pls', 'send', 'get', 'tell',
+  'show', 'find', 'check', 'risk', 'buy', 'sell', 'enter', 'entry', 'callout', 'post', 'tweet',
+  'thread', 'write', 'make', 'price', 'mcap', 'market', 'cap', 'liq', 'liquidity', 'what',
+  'whats', 'how', 'much', 'if', 'want', 'looking', 'now', 'here', 'this', 'that', 'with',
+  'and', 'or', 'vs', 'versus', 'compare', 'between', 'better', 'best', 'should', 'can', 'you',
+  'will', 'be', 'dollars', 'dollar', 'usd', 'safe', 'rug', 'good', 'bad', 'worth', 'right',
+  'about', 'profit', 'loss', 'pnl', 'net', 'dip', 'wait', 'today', 'latest', 'trending',
+]);
 
 function extractMint(text) {
   if (!text) return null;
@@ -25,32 +40,17 @@ function extractMint(text) {
   return matches.find((m) => m.length >= 36) || null;
 }
 
-function extractTicker(text) {
-  if (!text) return null;
-  const dollar = text.match(/\$([A-Za-z][A-Za-z0-9]{1,12})\b/);
-  if (dollar) return dollar[1];
+function extractCandidateTickers(text) {
+  if (!text) return [];
+  const dollarMatches = Array.from(text.matchAll(/\$([A-Za-z][A-Za-z0-9]{1,12})\b/g)).map((m) => m[1]);
+  if (dollarMatches.length > 0) return Array.from(new Set(dollarMatches));
 
-  // Also detect plain coin names/tickers when user asks for link/ca/chart/check (e.g. "Give me dsi pump link")
-  const asksLookup = /\b(link|url|ca|contract|address|mint|chart|pump|solscan|check|buy|callout|price)\b/i.test(text);
-  if (!asksLookup) return null;
-
-  const stop = new Set([
-    'give', 'me', 'the', 'a', 'an', 'of', 'for', 'to', 'on', 'in', 'is', 'my', 'your',
-    'pump', 'pumpfun', 'fun', 'link', 'url', 'ca', 'contract', 'address', 'mint', 'chart',
-    'solscan', 'dex', 'dexscreener', 'coin', 'token', 'please', 'pls', 'send', 'get',
-    'show', 'find', 'check', 'risk', 'buy', 'sell', 'callout', 'post', 'price', 'what',
-    'whats', 'how', 'much', 'if', 'want', 'looking', 'now', 'here', 'this', 'that', 'with',
-    'and', 'or', 'can', 'you', 'will', 'be', 'dollars', 'dollar', 'usd',
-  ]);
-  const tokens = text
+  const words = text
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, ' ')
     .split(/\s+/)
-    .filter((w) => w.length >= 2 && w.length <= 15 && !/^\d+x?$/.test(w) && !stop.has(w));
-
-  return tokens.length === 1 || (tokens.length === 2 && /\blink|ca|address|mint|url\b/i.test(text))
-    ? tokens.join(' ')
-    : null;
+    .filter((w) => w.length >= 2 && w.length <= 14 && !/^\d+x?$/.test(w) && !STOP_WORDS.has(w));
+  return Array.from(new Set(words)).slice(0, 2);
 }
 
 function extractUsdAmount(text) {
@@ -133,14 +133,18 @@ async function fetchBestPair(mint) {
   }
 }
 
-async function searchSolanaByTicker(ticker) {
+async function searchSolanaByQuery(query) {
   try {
-    const res = await fetch(`${DEX_SEARCH_URL}?q=${encodeURIComponent(ticker)}`);
+    const res = await fetch(`${DEX_SEARCH_URL}?q=${encodeURIComponent(query)}`);
     if (!res.ok) return null;
     const data = await res.json();
     const pairs = (data?.pairs || []).filter((p) => p.chainId === 'solana');
     if (!pairs.length) return null;
-    return pairs.reduce((best, cur) =>
+    const exact = pairs.filter(
+      (p) => (p.baseToken?.symbol || '').toLowerCase() === query.toLowerCase()
+    );
+    const pool = exact.length ? exact : pairs;
+    return pool.reduce((best, cur) =>
       (cur?.liquidity?.usd || 0) > (best?.liquidity?.usd || 0) ? cur : best
     );
   } catch {
@@ -186,12 +190,56 @@ async function fetchLiveSolanaPairs() {
   return Array.from(bestByMint.values());
 }
 
-/**
- * Conducts real live multi-coin research:
- * 1. Pulls live Solana pairs from DexScreener
- * 2. Filters out $0 / dead liquidity pools
- * 3. Runs parallel RugCheck on-chain safety scans on the top 5 active candidates
- */
+async function enrichPair(p) {
+  const mint = p.baseToken?.address || '';
+  const rug = mint ? await fetchRugCheck(mint) : null;
+  const risks = Array.isArray(rug?.risks) ? rug.risks : [];
+  const dangers = risks.filter((r) => r.level === 'danger').length;
+  const warns = risks.filter((r) => r.level === 'warn').length;
+  const buys = Number(p.txns?.h1?.buys ?? p.txns?.m5?.buys ?? 0);
+  const sells = Number(p.txns?.h1?.sells ?? p.txns?.m5?.sells ?? 0);
+  const bsRatio = sells > 0 ? buys / sells : buys;
+  const liq = Number(p.liquidity?.usd || 0);
+  const mcap = Number(p.marketCap || p.fdv || 0);
+  const vol1h = Number(p.volume?.h1 ?? p.volume?.m5 ?? 0);
+  const c5m = p.priceChange?.m5 ?? null;
+  const c1h = p.priceChange?.h1 ?? null;
+
+  let quality = 50;
+  if (liq >= 15000) quality += 18;
+  else if (liq >= 7500) quality += 10;
+  if (bsRatio >= 1.5) quality += 15;
+  else if (bsRatio >= 1.1) quality += 7;
+  else quality -= 10;
+  if (mcap >= 15000 && mcap <= 250000) quality += 12;
+  if (dangers > 0) quality -= 35;
+  else if (warns === 0 && rug) quality += 10;
+
+  return {
+    mint,
+    symbol: p.baseToken?.symbol || 'N/A',
+    name: p.baseToken?.name || 'Unnamed',
+    priceUsd: Number(p.priceUsd || 0),
+    mcap,
+    liq,
+    vol1h,
+    buys,
+    sells,
+    bsRatio: Number(bsRatio.toFixed(2)),
+    c5m,
+    c1h,
+    rugScore: rug?.score_normalised ?? null,
+    lpLockedPct: rug?.lpLockedPct ?? null,
+    dangers,
+    warns,
+    riskNames: risks.slice(0, 4).map((r) => `${r.name}${r.value ? ` (${r.value})` : ''}`),
+    quality: Math.max(0, Math.min(100, Math.round(quality))),
+    pumpUrl: `https://pump.fun/coin/${mint}`,
+    solscanUrl: `https://solscan.io/token/${mint}`,
+    pair: p,
+  };
+}
+
 async function researchTopCandidates() {
   const pairs = await fetchLiveSolanaPairs();
   const liquid = pairs
@@ -202,85 +250,38 @@ async function researchTopCandidates() {
       return liq >= 3000 && mcap >= 5000 && buys >= 10;
     })
     .sort((a, b) => {
-      const scoreA = (Number(a.volume?.h1 || 0) / 1000) + (Number(a.liquidity?.usd || 0) / 2000);
-      const scoreB = (Number(b.volume?.h1 || 0) / 1000) + (Number(b.liquidity?.usd || 0) / 2000);
+      const scoreA = Number(a.volume?.h1 || 0) / 1000 + Number(a.liquidity?.usd || 0) / 2000;
+      const scoreB = Number(b.volume?.h1 || 0) / 1000 + Number(b.liquidity?.usd || 0) / 2000;
       return scoreB - scoreA;
     })
     .slice(0, 5);
 
-  const enriched = await Promise.all(
-    liquid.map(async (p) => {
-      const mint = p.baseToken?.address || '';
-      const rug = mint ? await fetchRugCheck(mint) : null;
-      const risks = Array.isArray(rug?.risks) ? rug.risks : [];
-      const dangers = risks.filter((r) => r.level === 'danger').length;
-      const warns = risks.filter((r) => r.level === 'warn').length;
-      const buys = Number(p.txns?.h1?.buys ?? p.txns?.m5?.buys ?? 0);
-      const sells = Number(p.txns?.h1?.sells ?? p.txns?.m5?.sells ?? 0);
-      const bsRatio = sells > 0 ? buys / sells : buys;
-      const liq = Number(p.liquidity?.usd || 0);
-      const mcap = Number(p.marketCap || p.fdv || 0);
-      const vol1h = Number(p.volume?.h1 ?? p.volume?.m5 ?? 0);
-      const c5m = p.priceChange?.m5 ?? null;
-      const c1h = p.priceChange?.h1 ?? null;
-
-      // Composite research quality score (higher = stronger setup, lower rug danger)
-      let quality = 50;
-      if (liq >= 15000) quality += 18;
-      else if (liq >= 7500) quality += 10;
-      if (bsRatio >= 1.5) quality += 15;
-      else if (bsRatio >= 1.1) quality += 7;
-      else quality -= 10;
-      if (mcap >= 15000 && mcap <= 250000) quality += 12; // Realistic early upside room
-      if (dangers > 0) quality -= 35;
-      else if (warns === 0 && rug) quality += 10;
-
-      return {
-        mint,
-        symbol: p.baseToken?.symbol || 'N/A',
-        name: p.baseToken?.name || 'Unnamed',
-        priceUsd: Number(p.priceUsd || 0),
-        mcap,
-        liq,
-        vol1h,
-        buys,
-        sells,
-        bsRatio: Number(bsRatio.toFixed(2)),
-        c5m,
-        c1h,
-        rugScore: rug?.score_normalised ?? null,
-        lpLockedPct: rug?.lpLockedPct ?? null,
-        dangers,
-        warns,
-        riskNames: risks.slice(0, 3).map((r) => r.name),
-        quality: Math.max(0, Math.min(100, Math.round(quality))),
-        pair: p,
-      };
-    })
-  );
-
+  const enriched = await Promise.all(liquid.map(enrichPair));
   enriched.sort((a, b) => b.quality - a.quality);
   return enriched;
 }
 
-async function callGeminiResearcher(userQuestion, candidates, amountUsd, targetMult) {
+/**
+ * Full Conversational AI Brain (Gemini 2.5 Flash) when GEMINI_API_KEY is configured in Vercel.
+ * Answers EXACTLY what the user asked — concise, direct, grounded in live data.
+ */
+async function callGeminiBrain(userQuestion, replyContext, liveData) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return null;
   const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
 
   const systemPrompt =
-    'You are AYOLYN AI, a sharp, disciplined Solana & Pump.fun on-chain researcher inside Telegram.\n' +
-    'RULES:\n' +
-    '1. Base every number STRICTLY on LIVE_RESEARCH_DATA provided below. Never invent prices or promise guaranteed returns.\n' +
-    '2. Be honest about risk: no memecoin is guaranteed to 2x/3x/10x. Show the exact target Market Cap needed for their requested multiple and compare the top 2-3 cleanest candidates with their pros, cons, RugCheck flags, and liquidity.\n' +
-    '3. Keep the reply crisp, well-spaced, mobile-friendly for Telegram, and end with DYOR / NFA.';
+    'You are AYOLYN AI, a sharp, concise Solana & Pump.fun on-chain assistant inside Telegram.\n' +
+    'CRITICAL RULES:\n' +
+    '1. Answer EXACTLY what the user asked — nothing extra, no bloated templates. If they ask for a link, give the link. If they ask "should I buy?", give a direct Go/Caution/Avoid verdict with 3 short reasons. If they ask to compare 2 coins, compare those 2 directly. If they ask for a callout, write a punchy copy-paste callout.\n' +
+    '2. Use ONLY numbers from LIVE_DATA. Never invent prices, MCap, or guarantee profits.\n' +
+    '3. Keep replies crisp and mobile-friendly (under 15 lines unless a full breakdown is requested). End trade opinions with a brief "DYOR, NFA."';
 
-  const compact = candidates.slice(0, 4).map(({ pair, ...rest }) => rest);
   const prompt =
-    `USER QUESTION: ${userQuestion}\n` +
-    `DETECTED AMOUNT: $${amountUsd} | DETECTED TARGET MULTIPLE: ${targetMult ? `${targetMult}x` : 'none'}\n\n` +
-    `LIVE_RESEARCH_DATA (DexScreener + RugCheck live now):\n${JSON.stringify(compact, null, 2)}`;
+    `USER MESSAGE: ${userQuestion}\n` +
+    (replyContext ? `MESSAGE USER REPLIED TO:\n${replyContext.slice(0, 600)}\n\n` : '\n') +
+    `LIVE_DATA (DexScreener + RugCheck right now):\n${JSON.stringify(liveData, null, 2)}`;
 
   try {
     const resp = await fetch(url, {
@@ -289,7 +290,7 @@ async function callGeminiResearcher(userQuestion, candidates, amountUsd, targetM
       body: JSON.stringify({
         system_instruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.5, maxOutputTokens: 850 },
+        generationConfig: { temperature: 0.45, maxOutputTokens: 750 },
       }),
     });
     if (!resp.ok) return null;
@@ -302,73 +303,82 @@ async function callGeminiResearcher(userQuestion, candidates, amountUsd, targetM
   }
 }
 
-async function answerOpenEndedResearch(userQuestion) {
-  const amountUsd = extractUsdAmount(userQuestion);
-  const targetMult = extractTargetMultiple(userQuestion);
-  const candidates = await researchTopCandidates();
+function buildDirectLinks(pair) {
+  const base = pair.baseToken || {};
+  const mint = base.address || '';
+  return (
+    `🔗 $${base.symbol || 'TOKEN'} (${base.name || 'Unnamed'})\n` +
+    `MCap: ${fmtUsd(Number(pair.marketCap || pair.fdv || 0))} | Liq: ${fmtUsd(Number(pair.liquidity?.usd || 0))}\n\n` +
+    `🟣 Pump.fun:\nhttps://pump.fun/coin/${mint}\n\n` +
+    `🔎 Solscan:\nhttps://solscan.io/token/${mint}\n\n` +
+    `📈 Chart:\nhttps://dexscreener.com/solana/${mint}\n\n` +
+    `CA:\n${mint}`
+  );
+}
 
-  if (!candidates.length) {
-    return {
-      text: 'I scanned the live Solana feed just now, but no coins currently pass minimum liquidity ($3k+) and active buyer filters. Try again in a few minutes.',
-      topMint: null,
-    };
+function buildQuickPrice(pair) {
+  const base = pair.baseToken || {};
+  const priceUsd = Number(pair.priceUsd || 0);
+  const mcap = Number(pair.marketCap || pair.fdv || 0);
+  const liq = Number(pair.liquidity?.usd || 0);
+  const c5m = pair.priceChange?.m5 ?? 'N/A';
+  const c1h = pair.priceChange?.h1 ?? 'N/A';
+  const buys = pair.txns?.h1?.buys ?? 0;
+  const sells = pair.txns?.h1?.sells ?? 0;
+  return (
+    `💵 $${base.symbol || 'TOKEN'} Live Stats\n\n` +
+    `• Price: $${priceUsd ? priceUsd.toPrecision(4) : 'N/A'}\n` +
+    `• MCap: ${fmtUsd(mcap)} | Liq: ${fmtUsd(liq)}\n` +
+    `• 5m / 1h: ${c5m}% / ${c1h}%\n` +
+    `• 1h Flow: ${buys} buys / ${sells} sells\n` +
+    `🟣 https://pump.fun/coin/${base.address}`
+  );
+}
+
+function buildEntryVerdict(e, amountUsd) {
+  let verdict = '🟡 CAUTION — Wait for a clean dip or stronger buy flow.';
+  if (e.dangers > 0 || e.liq < 4000) {
+    verdict = '🔴 AVOID — RugCheck danger flags or thin liquidity.';
+  } else if (e.c5m !== null && e.c5m > 35) {
+    verdict = '🟡 EXTENDED (+35% in 5m) — Don\'t chase green candles; wait for a pullback.';
+  } else if (e.bsRatio >= 1.4 && e.liq >= 10000 && e.dangers === 0) {
+    verdict = '🟢 CONSTRUCTIVE SETUP — Healthy liquidity, clean RugCheck & positive buy flow.';
   }
 
-  // Try Gemini LLM reasoning first if GEMINI_API_KEY is configured in Vercel
-  const aiReply = await callGeminiResearcher(userQuestion, candidates, amountUsd, targetMult);
-  if (aiReply) {
-    return { text: aiReply, topMint: candidates[0].mint };
-  }
+  return (
+    `🎯 ENTRY CHECK: $${e.symbol} (${e.name})\n\n` +
+    `Verdict: ${verdict}\n\n` +
+    `• Live MCap: ${fmtUsd(e.mcap)} | Liq: ${fmtUsd(e.liq)}\n` +
+    `• 5m / 1h Change: ${e.c5m ?? 'N/A'}% / ${e.c1h ?? 'N/A'}%\n` +
+    `• Buy/Sell Flow: ${e.buys}B / ${e.sells}S (${e.bsRatio}x)\n` +
+    `• RugCheck: ${e.rugScore ?? 'N/A'}/100 | LP Locked: ${e.lpLockedPct !== null ? `${Math.round(e.lpLockedPct)}%` : 'N/A'}\n` +
+    `• Flags: ${e.riskNames.length ? e.riskNames.join(', ') : 'None'}\n` +
+    `• Sizing ($${amountUsd.toFixed(2)}): -20% SL ≈ -$${(amountUsd * 0.25).toFixed(2)} | +40% TP ≈ +$${(amountUsd * 0.33).toFixed(2)}\n\n` +
+    `🟣 ${e.pumpUrl}\nDYOR, NFA.`
+  );
+}
 
-  // Built-in Deep Quantitative Research Memo (works 100% free with zero LLM key)
-  const mult = targetMult || 3;
-  const estNetOut = amountUsd * 0.97 * mult * 0.97;
-  const estNetProfit = estNetOut - amountUsd;
-
-  const top3 = candidates.slice(0, 3);
-  const blocks = top3.map((c, idx) => {
-    const targetMcap = fmtUsd(c.mcap * mult);
-    const safety =
-      c.dangers > 0
-        ? `🔴 Danger flags (${c.riskNames.join(', ')})`
-        : c.warns > 0
-        ? `🟡 Moderate (${c.riskNames.join(', ')})`
-        : `🟢 Clean RugCheck (${c.rugScore ?? 'N/A'}/100, LP locked ${c.lpLockedPct !== null ? `${Math.round(c.lpLockedPct)}%` : 'N/A'})`;
-
-    const upsideNote =
-      c.mcap <= 120000
-        ? `Early cap (${fmtUsd(c.mcap)}) — a ${mult}x needs ${targetMcap}, achievable if volume holds.`
-        : `Mid cap (${fmtUsd(c.mcap)}) — a ${mult}x requires ${targetMcap} (needs strong sustained inflows).`;
-
-    return (
-      `${idx + 1}. $${c.symbol} (${c.name}) — Research Score: ${c.quality}/100\n` +
-      `• Live MCap: ${fmtUsd(c.mcap)} → ${mult}x Target: ${targetMcap}\n` +
-      `• Liquidity: ${fmtUsd(c.liq)} | 1h Vol: ${fmtUsd(c.vol1h)}\n` +
-      `• Flow: ${c.buys} buys / ${c.sells} sells (${c.bsRatio}x) | 5m: ${c.c5m ?? 'N/A'}% | 1h: ${c.c1h ?? 'N/A'}%\n` +
-      `• Safety: ${safety}\n` +
-      `• Takeaway: ${upsideNote}\n` +
-      `• CA: ${c.mint}\n` +
-      `• Pump.fun: https://pump.fun/coin/${c.mint}`
-    );
-  });
-
-  const text =
-    `🧠 AYOLYN LIVE RESEARCH BRIEF\n` +
-    `Question: "${userQuestion.slice(0, 120)}"\n\n` +
-    `📐 Target Math ($${amountUsd.toFixed(2)} → ${mult}x):\n` +
-    `After ~6% est. round-trip Pump.fun fees/slippage, a ${mult}x turns $${amountUsd.toFixed(2)} into ~$${estNetOut.toFixed(2)} (+$${estNetProfit.toFixed(2)} net). No coin is guaranteed to ${mult}x—look for real liquidity, strong buy/sell flow, and clean RugCheck.\n\n` +
-    `🔎 Top ${top3.length} Live Researched Candidates Right Now:\n\n` +
-    `${blocks.join('\n\n')}\n\n` +
-    `Tap a button below to inspect #1 ($${top3[0].symbol}) live, run Deep Risk, or draft a Callout.\n` +
-    `DYOR — High-risk memecoin research, not financial advice.`;
-
-  return { text, topMint: top3[0].mint };
+function buildComparison(a, b) {
+  const winner = a.quality >= b.quality ? a : b;
+  return (
+    `⚔️ COMPARISON: $${a.symbol} vs $${b.symbol}\n\n` +
+    `1. $${a.symbol} (Score ${a.quality}/100)\n` +
+    `• MCap: ${fmtUsd(a.mcap)} | Liq: ${fmtUsd(a.liq)}\n` +
+    `• 1h Vol: ${fmtUsd(a.vol1h)} | Flow: ${a.bsRatio}x (${a.buys}B/${a.sells}S)\n` +
+    `• 5m / 1h: ${a.c5m ?? 'N/A'}% / ${a.c1h ?? 'N/A'}%\n` +
+    `• RugCheck: ${a.rugScore ?? 'N/A'}/100 (${a.dangers} danger)\n\n` +
+    `2. $${b.symbol} (Score ${b.quality}/100)\n` +
+    `• MCap: ${fmtUsd(b.mcap)} | Liq: ${fmtUsd(b.liq)}\n` +
+    `• 1h Vol: ${fmtUsd(b.vol1h)} | Flow: ${b.bsRatio}x (${b.buys}B/${b.sells}S)\n` +
+    `• 5m / 1h: ${b.c5m ?? 'N/A'}% / ${b.c1h ?? 'N/A'}%\n` +
+    `• RugCheck: ${b.rugScore ?? 'N/A'}/100 (${b.dangers} danger)\n\n` +
+    `🏆 Edge Right Now: $${winner.symbol} (stronger combined liquidity, flow & safety score).\n` +
+    `🟣 ${winner.pumpUrl}\nDYOR, NFA.`
+  );
 }
 
 function buildLiveSnapshot(pair) {
   const base = pair.baseToken || {};
-  const symbol = base.symbol || 'TOKEN';
-  const name = base.name || 'Unnamed';
   const mint = base.address || '';
   const priceUsd = Number(pair.priceUsd || 0);
   const mcap = Number(pair.marketCap || pair.fdv || 0);
@@ -377,47 +387,38 @@ function buildLiveSnapshot(pair) {
   const buys = Number(pair.txns?.h1?.buys ?? pair.txns?.m5?.buys ?? 0);
   const sells = Number(pair.txns?.h1?.sells ?? pair.txns?.m5?.sells ?? 0);
   const ratio = sells > 0 ? (buys / sells).toFixed(2) : String(buys);
-  const c5m = pair.priceChange?.m5;
-  const c1h = pair.priceChange?.h1;
 
   return (
-    `📡 LIVE SNAPSHOT: $${symbol} (${name})\n\n` +
+    `📡 LIVE SNAPSHOT: $${base.symbol || 'TOKEN'} (${base.name || 'Unnamed'})\n\n` +
     `• Price: $${priceUsd ? priceUsd.toPrecision(4) : 'N/A'}\n` +
-    `• Market Cap: ${fmtUsd(mcap)} | Liquidity: ${fmtUsd(liq)}\n` +
-    `• 1h Volume: ${fmtUsd(vol1h)}\n` +
-    `• 5m / 1h Change: ${c5m ?? 'N/A'}% / ${c1h ?? 'N/A'}%\n` +
-    `• 1h Buys / Sells: ${buys} / ${sells} (${ratio}x)\n\n` +
-    `CA:\n${mint}\n\n` +
-    `Tap any button below for instant PnL, Deep Risk, or a Callout:`
+    `• MCap: ${fmtUsd(mcap)} | Liq: ${fmtUsd(liq)} | 1h Vol: ${fmtUsd(vol1h)}\n` +
+    `• 5m / 1h: ${pair.priceChange?.m5 ?? 'N/A'}% / ${pair.priceChange?.h1 ?? 'N/A'}%\n` +
+    `• 1h Flow: ${buys}B / ${sells}S (${ratio}x)\n\n` +
+    `CA: ${mint}\n🟣 https://pump.fun/coin/${mint}`
   );
 }
 
 function computePnlBreakdown(pair, amountUsd) {
   const base = pair.baseToken || {};
-  const symbol = base.symbol || 'TOKEN';
-  const name = base.name || 'Unnamed';
   const mint = base.address || '';
   const priceUsd = Number(pair.priceUsd || 0);
   const mcap = Number(pair.marketCap || pair.fdv || 0);
   const liq = Number(pair.liquidity?.usd || 0);
   const buys = Number(pair.txns?.h1?.buys ?? pair.txns?.m5?.buys ?? 0);
   const sells = Number(pair.txns?.h1?.sells ?? pair.txns?.m5?.sells ?? 0);
-  const change5m = pair.priceChange?.m5;
-  const change1h = pair.priceChange?.h1;
 
   const impactRate = liq > 0 ? Math.min(0.2, 0.5 * (amountUsd / liq)) : 0.02;
-  const entrySlipFee = 0.01 + 0.015 + impactRate;
-  const exitSlipFee = 0.01 + 0.015 + impactRate;
+  const entrySlipFee = 0.025 + impactRate;
+  const exitSlipFee = 0.025 + impactRate;
   const netEntryUsd = amountUsd * (1 - entrySlipFee);
 
   const scenarios = [
     { label: 'Stop-Loss (-20%)', mult: 0.8 },
-    { label: 'Breakeven (1.0x)', mult: 1.0 },
     { label: 'Quick TP (+40%)', mult: 1.4 },
-    { label: '2x Move (+100%)', mult: 2.0 },
-    { label: '3x Move (+200%)', mult: 3.0 },
-    { label: '5x Runner (+400%)', mult: 5.0 },
-    { label: '10x Runner (+900%)', mult: 10.0 },
+    { label: '2x (+100%)', mult: 2.0 },
+    { label: '3x (+200%)', mult: 3.0 },
+    { label: '5x (+400%)', mult: 5.0 },
+    { label: '10x (+900%)', mult: 10.0 },
   ];
 
   const lines = scenarios.map((s) => {
@@ -425,36 +426,27 @@ function computePnlBreakdown(pair, amountUsd) {
     const netPnl = netOut - amountUsd;
     const sign = netPnl >= 0 ? '+' : '';
     const targetMcap = mcap > 0 ? ` (MCap ${fmtUsd(mcap * s.mult)})` : '';
-    return `• ${s.label}: ${sign}$${netPnl.toFixed(2)} net → $${netOut.toFixed(2)}${targetMcap}`;
+    return `• ${s.label}: ${sign}$${netPnl.toFixed(2)} → $${netOut.toFixed(2)}${targetMcap}`;
   });
 
   const riskNote =
     liq < 5000
-      ? '⚠️ LOW LIQUIDITY WARNING: Thin exit pool — high slippage risk!'
+      ? '⚠️ Thin liquidity — high slippage risk.'
       : sells > buys * 1.3
-      ? '⚠️ ELEVATED SELL PRESSURE: More sells than buys right now.'
-      : '✅ Liquidity & buy/sell flow look active (still high-risk memecoin).';
+      ? '⚠️ More sells than buys right now.'
+      : '✅ Active liquidity & buyer flow (still high-risk memecoin).';
 
   return (
-    `💰 LIVE TRADE SIMULATION: $${symbol} (${name})\n\n` +
-    `If you place a $${amountUsd.toFixed(2)} buy right now:\n` +
-    `• Live Price: $${priceUsd ? priceUsd.toPrecision(4) : 'N/A'}\n` +
-    `• Live MCap: ${fmtUsd(mcap)} | Liquidity: ${fmtUsd(liq)}\n` +
-    `• 5m / 1h Change: ${change5m ?? 'N/A'}% / ${change1h ?? 'N/A'}%\n` +
-    `• 1h Buys / Sells: ${buys} / ${sells}\n` +
-    `• Est. Round-Trip Fees + Slippage: ~${((entrySlipFee + exitSlipFee) * 100).toFixed(1)}%\n\n` +
-    `📊 Estimated Net Profit / Loss:\n` +
+    `💰 $${amountUsd.toFixed(2)} TRADE SIMULATION: $${base.symbol || 'TOKEN'}\n` +
+    `Price: $${priceUsd ? priceUsd.toPrecision(4) : 'N/A'} | MCap: ${fmtUsd(mcap)} | Liq: ${fmtUsd(liq)}\n` +
+    `Est. Round-Trip Fees+Slippage: ~${((entrySlipFee + exitSlipFee) * 100).toFixed(1)}%\n\n` +
     `${lines.join('\n')}\n\n` +
-    `${riskNote}\n\n` +
-    `CA: ${mint}\n` +
-    `Simulated estimate only — DYOR, not financial advice.`
+    `${riskNote}\n🟣 https://pump.fun/coin/${mint}\nSimulated estimate only — DYOR, NFA.`
   );
 }
 
 function buildCallout(pair) {
   const base = pair.baseToken || {};
-  const symbol = base.symbol || 'TOKEN';
-  const name = base.name || 'Unnamed';
   const mint = base.address || '';
   const mcap = Number(pair.marketCap || pair.fdv || 0);
   const liq = Number(pair.liquidity?.usd || 0);
@@ -464,63 +456,45 @@ function buildCallout(pair) {
   const volUsd = Number(pair.volume?.h1 ?? pair.volume?.m5 ?? 0);
 
   return (
-    `🚨 PUMP.FUN RADAR CALLOUT: $${symbol} (${name})\n\n` +
-    `Early momentum catching real buyer flow on Solana right now:\n\n` +
+    `🚨 PUMP.FUN CALLOUT: $${base.symbol || 'TOKEN'} (${base.name || 'Unnamed'})\n\n` +
     `• MCap: ${fmtUsd(mcap)} | Liq: ${fmtUsd(liq)}\n` +
-    `• 1h Volume: ${fmtUsd(volUsd)}\n` +
-    `• Flow: ${buys} buys vs ${sells} sells (${ratio}x ratio)\n\n` +
+    `• 1h Volume: ${fmtUsd(volUsd)} | Flow: ${buys}B / ${sells}S (${ratio}x)\n\n` +
     `CA:\n${mint}\n\n` +
     `🟣 Pump.fun: https://pump.fun/coin/${mint}\n` +
     `🔎 Solscan: https://solscan.io/token/${mint}\n\n` +
-    `Manage risk & check top holders before entering. DYOR, NFA.`
+    `Check top holders & size responsibly. DYOR, NFA.`
   );
 }
 
 async function buildDeepRiskReport(mint, pair) {
   const rug = await fetchRugCheck(mint);
   const sym = pair?.baseToken?.symbol || 'TOKEN';
-  const name = pair?.baseToken?.name || 'Unnamed';
   const liq = Number(pair?.liquidity?.usd || 0);
   const mcap = Number(pair?.marketCap || pair?.fdv || 0);
 
-  let rugLines = '• RugCheck data unavailable right now.';
-  let verdict = '⚠️ INSUFFICIENT DATA — Verify manually on Solscan.';
-
-  if (rug) {
-    const normScore = rug.score_normalised ?? rug.score ?? 'N/A';
-    const lpLocked = rug.lpLockedPct !== undefined ? `${Number(rug.lpLockedPct).toFixed(1)}%` : 'N/A';
-    const risks = Array.isArray(rug.risks) ? rug.risks : [];
-    const dangerCount = risks.filter((r) => r.level === 'danger').length;
-    const warnCount = risks.filter((r) => r.level === 'warn').length;
-
-    const riskBullets = risks.length
-      ? risks
-          .slice(0, 5)
-          .map((r) => `  - [${String(r.level || 'info').toUpperCase()}] ${r.name}${r.value ? ` (${r.value})` : ''}`)
-          .join('\n')
-      : '  - No on-chain RugCheck warnings flagged.';
-
-    rugLines =
-      `• RugCheck Risk Score: ${normScore}/100 (lower = safer)\n` +
-      `• LP Locked: ${lpLocked}\n` +
-      `• Flags (${dangerCount} danger / ${warnCount} warn):\n${riskBullets}`;
-
-    if (dangerCount > 0 || liq < 2500) {
-      verdict = '🔴 HIGH RISK — Danger flags or thin liquidity detected. Extreme caution!';
-    } else if (warnCount > 0 || liq < 7500) {
-      verdict = '🟡 MODERATE RISK — Check top holders & chart before sizing in.';
-    } else {
-      verdict = '🟢 LOW RISK SIGNALS — Clean RugCheck & healthy liquidity (still volatile memecoin).';
-    }
+  if (!rug) {
+    return `🔍 DEEP RISK: $${sym}\nMCap: ${fmtUsd(mcap)} | Liq: ${fmtUsd(liq)}\n• RugCheck unavailable right now — verify manually on Solscan.\n🔎 https://solscan.io/token/${mint}`;
   }
 
+  const risks = Array.isArray(rug.risks) ? rug.risks : [];
+  const dangers = risks.filter((r) => r.level === 'danger').length;
+  const warns = risks.filter((r) => r.level === 'warn').length;
+  const bullets = risks.length
+    ? risks.slice(0, 4).map((r) => `  - [${String(r.level || 'info').toUpperCase()}] ${r.name}${r.value ? ` (${r.value})` : ''}`).join('\n')
+    : '  - No on-chain RugCheck warnings.';
+  const verdict =
+    dangers > 0 || liq < 2500
+      ? '🔴 HIGH RISK — Danger flags or thin liquidity.'
+      : warns > 0 || liq < 7500
+      ? '🟡 MODERATE RISK — Check top holders & chart first.'
+      : '🟢 LOW RISK SIGNALS — Clean RugCheck & healthy liquidity.';
+
   return (
-    `🔍 DEEP RISK & RUGCHECK: $${sym} (${name})\n\n` +
-    `• Live MCap: ${fmtUsd(mcap)} | Liquidity: ${fmtUsd(liq)}\n` +
-    `${rugLines}\n\n` +
-    `Verdict: ${verdict}\n\n` +
-    `CA: ${mint}\n` +
-    `DYOR — Automated screening is not a guarantee of safety.`
+    `🔍 DEEP RISK: $${sym}\n` +
+    `MCap: ${fmtUsd(mcap)} | Liq: ${fmtUsd(liq)}\n` +
+    `RugCheck Score: ${rug.score_normalised ?? 'N/A'}/100 | LP Locked: ${rug.lpLockedPct !== undefined ? `${Number(rug.lpLockedPct).toFixed(1)}%` : 'N/A'}\n` +
+    `Flags:\n${bullets}\n\n` +
+    `Verdict: ${verdict}\nDYOR — Screening signal only.`
   );
 }
 
@@ -533,17 +507,12 @@ async function buildListResponse(mode) {
   let title = '🔥 TOP 5 LIVE SOLANA / PUMP.FUN MOVERS';
 
   if (mode === 'latest') {
-    title = '🆕 LATEST 5 LIVE SOLANA / PUMP.FUN LAUNCHES';
+    title = '🆕 LATEST 5 LIVE LAUNCHES';
     selected = [...selected].sort((a, b) => (b.pairCreatedAt || 0) - (a.pairCreatedAt || 0)).slice(0, 5);
   } else if (mode === 'safe') {
     title = '🛡️ TOP 5 CLEAN LIQUIDITY & BUY-FLOW PICKS';
     selected = [...selected]
-      .filter((p) => {
-        const liq = p.liquidity?.usd || 0;
-        const buys = p.txns?.h1?.buys || 0;
-        const sells = p.txns?.h1?.sells || 0;
-        return liq >= 5000 && buys >= sells * 1.2;
-      })
+      .filter((p) => (p.liquidity?.usd || 0) >= 5000 && (p.txns?.h1?.buys || 0) >= (p.txns?.h1?.sells || 0) * 1.2)
       .sort((a, b) => (b.liquidity?.usd || 0) - (a.liquidity?.usd || 0))
       .slice(0, 5);
     if (!selected.length) selected = pairs.slice(0, 5);
@@ -553,17 +522,44 @@ async function buildListResponse(mode) {
 
   const lines = selected.map((p, i) => {
     const sym = p.baseToken?.symbol || 'N/A';
-    const mcap = fmtUsd(p.marketCap || p.fdv || 0);
-    const liq = fmtUsd(p.liquidity?.usd || 0);
-    const buys = p.txns?.h1?.buys ?? 0;
-    const sells = p.txns?.h1?.sells ?? 0;
-    return `${i + 1}. $${sym} — MCap ${mcap} | Liq ${liq} | ${buys}B/${sells}S\n   CA: ${p.baseToken?.address}`;
+    const mint = p.baseToken?.address || '';
+    return `${i + 1}. $${sym} — MCap ${fmtUsd(p.marketCap || p.fdv || 0)} | Liq ${fmtUsd(p.liquidity?.usd || 0)} | ${p.txns?.h1?.buys ?? 0}B/${p.txns?.h1?.sells ?? 0}S\n   🟣 https://pump.fun/coin/${mint}`;
   });
 
-  return (
-    `${title}\n\n${lines.join('\n\n')}\n\n` +
-    `💡 Ask me anything (e.g. "If I want to 3x my $2 which coin looks best?") or paste any CA for instant PnL & RugCheck!`
+  return `${title}\n\n${lines.join('\n\n')}`;
+}
+
+async function answerOpenEndedResearch(userQuestion, replyText) {
+  const amountUsd = extractUsdAmount(userQuestion);
+  const targetMult = extractTargetMultiple(userQuestion);
+  const candidates = await researchTopCandidates();
+
+  if (!candidates.length) {
+    return { text: 'No live Solana coins currently pass minimum liquidity ($3k+) and active buyer filters. Try again shortly.', topMint: null };
+  }
+
+  const compact = candidates.slice(0, 4).map(({ pair, ...rest }) => rest);
+  const aiReply = await callGeminiBrain(userQuestion, replyText, { candidates: compact });
+  if (aiReply) return { text: aiReply, topMint: candidates[0].mint };
+
+  const mult = targetMult || 3;
+  const estNetOut = amountUsd * 0.97 * mult * 0.97;
+  const top3 = candidates.slice(0, 3);
+  const blocks = top3.map(
+    (c, i) =>
+      `${i + 1}. $${c.symbol} (Score ${c.quality}/100)\n` +
+      `• MCap: ${fmtUsd(c.mcap)} → ${mult}x Target: ${fmtUsd(c.mcap * mult)}\n` +
+      `• Liq: ${fmtUsd(c.liq)} | Flow: ${c.bsRatio}x | RugCheck: ${c.rugScore ?? 'N/A'}/100\n` +
+      `• 🟣 ${c.pumpUrl}`
   );
+
+  return {
+    text:
+      `🧠 LIVE RESEARCH ($${amountUsd.toFixed(2)} → ${mult}x ≈ $${estNetOut.toFixed(2)} net)\n\n` +
+      `${blocks.join('\n\n')}\n\n` +
+      `No coin is guaranteed to ${mult}x. Tap a button below to inspect #1 ($${top3[0].symbol}). DYOR, NFA.`,
+    topMint: top3[0].mint,
+  };
 }
 
 async function tgCall(token, method, body) {
@@ -576,7 +572,7 @@ async function tgCall(token, method, body) {
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
-    return res.status(200).json({ ok: true, bot: 'AYOLYN 24/7 AI Research Telegram Bot v3' });
+    return res.status(200).json({ ok: true, bot: 'AYOLYN 24/7 AI Research Telegram Bot v4' });
   }
 
   const botToken = process.env.TELEGRAM_BOT_TOKEN;
@@ -587,7 +583,7 @@ export default async function handler(req, res) {
   try {
     const update = req.body || {};
 
-    // 1. Handle 1-Tap Inline Button Presses
+    // 1. Inline Button Callbacks
     if (update.callback_query) {
       const cq = update.callback_query;
       const chatId = cq.message?.chat?.id;
@@ -598,11 +594,9 @@ export default async function handler(req, res) {
       await tgCall(botToken, 'sendChatAction', { chat_id: chatId, action: 'typing' });
 
       if (data.startsWith('cmd:')) {
-        const mode = data.slice(4);
-        const text = await buildListResponse(mode);
         await tgCall(botToken, 'sendMessage', {
           chat_id: chatId,
-          text,
+          text: await buildListResponse(data.slice(4)),
           reply_markup: mainMenuKeyboard(),
           disable_web_page_preview: true,
         });
@@ -614,19 +608,12 @@ export default async function handler(req, res) {
       const pair = await fetchBestPair(mint);
 
       let outText = '';
-      if (action === 'risk') {
-        outText = await buildDeepRiskReport(mint, pair);
-      } else if (!pair) {
-        outText = `No live DexScreener pair found yet for ${mint}.\nCheck Pump.fun: https://pump.fun/coin/${mint}`;
-      } else if (action === 'pnl5') {
-        outText = computePnlBreakdown(pair, 5);
-      } else if (action === 'pnl10') {
-        outText = computePnlBreakdown(pair, 10);
-      } else if (action === 'call') {
-        outText = buildCallout(pair);
-      } else {
-        outText = buildLiveSnapshot(pair);
-      }
+      if (action === 'risk') outText = await buildDeepRiskReport(mint, pair);
+      else if (!pair) outText = `No live pair found for ${mint}.\n🟣 https://pump.fun/coin/${mint}`;
+      else if (action === 'pnl5') outText = computePnlBreakdown(pair, 5);
+      else if (action === 'pnl10') outText = computePnlBreakdown(pair, 10);
+      else if (action === 'call') outText = buildCallout(pair);
+      else outText = buildLiveSnapshot(pair);
 
       await tgCall(botToken, 'sendMessage', {
         chat_id: chatId,
@@ -637,34 +624,27 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true });
     }
 
-    // 2. Handle Text Messages & Slash Commands
+    // 2. Natural Messages & Commands
     const msg = update.message || update.edited_message;
-    if (!msg || !msg.chat?.id || !msg.text) {
-      return res.status(200).json({ ok: true });
-    }
+    if (!msg || !msg.chat?.id || !msg.text) return res.status(200).json({ ok: true });
 
     const chatId = msg.chat.id;
     const text = String(msg.text).trim();
     const replyText = msg.reply_to_message?.text || '';
     const lower = text.toLowerCase();
 
-    // Immediately show native Telegram "typing..." while we research live data!
     await tgCall(botToken, 'sendChatAction', { chat_id: chatId, action: 'typing' });
-
-    let mint = extractMint(text) || extractMint(replyText);
-    const ticker = !mint ? extractTicker(text) : null;
-    const amountUsd = extractUsdAmount(text);
 
     if (lower === '/start' || lower === '/help' || lower === 'help') {
       await tgCall(botToken, 'sendMessage', {
         chat_id: chatId,
         text:
-          `🤖 AYOLYN 24/7 AI RESEARCH BOT\n\n` +
-          `Ask me anything naturally—I pull live Solana / Pump.fun data + RugCheck safety scans before answering:\n` +
-          `• "If I want to 3x my $2 which coin looks best now?"\n` +
-          `• Swipe-reply to ANY alert: "buy $5", "write a callout", or "check risk"\n` +
-          `• Paste ANY Solana CA or $TICKER for instant live analysis\n\n` +
-          `Paper-trading & research only ($0 auto-trading).`,
+          `🤖 AYOLYN AI BOT — Ask me directly:\n` +
+          `• "Give me dsi pump link"\n` +
+          `• "Should I buy dsi now?"\n` +
+          `• "Compare dsi vs racct"\n` +
+          `• "If I want to 3x my $2 which coin?"\n` +
+          `• Swipe-reply to any alert: "buy $5" or "callout"`,
         reply_markup: mainMenuKeyboard(),
         disable_web_page_preview: true,
       });
@@ -672,70 +652,71 @@ export default async function handler(req, res) {
     }
 
     if (lower.startsWith('/latest')) {
-      await tgCall(botToken, 'sendMessage', {
-        chat_id: chatId,
-        text: await buildListResponse('latest'),
-        reply_markup: mainMenuKeyboard(),
-        disable_web_page_preview: true,
-      });
+      await tgCall(botToken, 'sendMessage', { chat_id: chatId, text: await buildListResponse('latest'), reply_markup: mainMenuKeyboard(), disable_web_page_preview: true });
       return res.status(200).json({ ok: true });
     }
-
     if (lower.startsWith('/safe')) {
-      await tgCall(botToken, 'sendMessage', {
-        chat_id: chatId,
-        text: await buildListResponse('safe'),
-        reply_markup: mainMenuKeyboard(),
-        disable_web_page_preview: true,
-      });
+      await tgCall(botToken, 'sendMessage', { chat_id: chatId, text: await buildListResponse('safe'), reply_markup: mainMenuKeyboard(), disable_web_page_preview: true });
       return res.status(200).json({ ok: true });
     }
-
     if (lower.startsWith('/trends')) {
-      await tgCall(botToken, 'sendMessage', {
-        chat_id: chatId,
-        text: await buildListResponse('trends'),
-        reply_markup: mainMenuKeyboard(),
-        disable_web_page_preview: true,
-      });
+      await tgCall(botToken, 'sendMessage', { chat_id: chatId, text: await buildListResponse('trends'), reply_markup: mainMenuKeyboard(), disable_web_page_preview: true });
       return res.status(200).json({ ok: true });
     }
 
-    // If user mentioned a $TICKER directly (e.g. "check $ULTRON"), resolve its live Solana pair
-    let resolvedPair = null;
-    if (!mint && ticker) {
-      resolvedPair = await searchSolanaByTicker(ticker);
-      if (resolvedPair?.baseToken?.address) {
-        mint = resolvedPair.baseToken.address;
+    const amountUsd = extractUsdAmount(text);
+    const tickers = extractCandidateTickers(text);
+
+    // Side-by-side comparison ("compare dsi vs racct")
+    if (/\b(vs|versus|compare)\b/.test(lower) && tickers.length >= 2) {
+      const [p1, p2] = await Promise.all([searchSolanaByQuery(tickers[0]), searchSolanaByQuery(tickers[1])]);
+      if (p1 && p2) {
+        const [e1, e2] = await Promise.all([enrichPair(p1), enrichPair(p2)]);
+        const aiText = await callGeminiBrain(text, replyText, { compare: [e1, e2].map(({ pair, ...r }) => r) });
+        const out = aiText || buildComparison(e1, e2);
+        const topMint = e1.quality >= e2.quality ? e1.mint : e2.mint;
+        await tgCall(botToken, 'sendMessage', { chat_id: chatId, text: out, reply_to_message_id: msg.message_id, reply_markup: coinKeyboard(topMint), disable_web_page_preview: true });
+        return res.status(200).json({ ok: true });
       }
     }
 
-    // Specific coin analysis (by CA, swipe-reply, or $TICKER / plain coin name)
+    // Resolve single target coin (from CA, reply, or ticker/name)
+    let mint = extractMint(text) || extractMint(replyText);
+    let resolvedPair = null;
+    if (!mint && tickers.length === 1) {
+      resolvedPair = await searchSolanaByQuery(tickers[0]);
+      if (resolvedPair?.baseToken?.address) mint = resolvedPair.baseToken.address;
+    }
+
     if (mint) {
       const pair = resolvedPair || (await fetchBestPair(mint));
+      if (!pair) {
+        await tgCall(botToken, 'sendMessage', { chat_id: chatId, text: `No live DexScreener pair yet for ${mint}.\n🟣 https://pump.fun/coin/${mint}`, reply_to_message_id: msg.message_id, disable_web_page_preview: true });
+        return res.status(200).json({ ok: true });
+      }
+
+      // Fast direct answers for explicit simple intents
       let outText = '';
-      if (/\b(link|url|ca|contract|address)\b/.test(lower) && !/\b(pnl|profit|loss|callout|risk|rug)\b/.test(lower)) {
-        const sym = pair?.baseToken?.symbol || 'TOKEN';
-        const name = pair?.baseToken?.name || 'Unnamed';
-        const mcap = fmtUsd(Number(pair?.marketCap || pair?.fdv || 0));
-        const liq = fmtUsd(Number(pair?.liquidity?.usd || 0));
-        outText =
-          `🔗 DIRECT LINKS: $${sym} (${name})\n\n` +
-          `• Live MCap: ${mcap} | Liquidity: ${liq}\n\n` +
-          `🟣 Pump.fun:\nhttps://pump.fun/coin/${mint}\n\n` +
-          `🔎 Solscan:\nhttps://solscan.io/token/${mint}\n\n` +
-          `📈 DexScreener:\nhttps://dexscreener.com/solana/${mint}\n\n` +
-          `CA:\n${mint}`;
-      } else if (lower.startsWith('/check') || /\b(risk|rug|safe|holder|audit|check)\b/.test(lower)) {
+      if (/\b(link|url|ca|contract|address)\b/.test(lower) && !/\b(pnl|profit|loss|callout|risk|should|buy)\b/.test(lower)) {
+        outText = buildDirectLinks(pair);
+      } else if (/\b(price|mcap|market cap|liq|liquidity)\b/.test(lower) && !/\b(pnl|profit|loss|callout|risk|should|buy)\b/.test(lower)) {
+        outText = buildQuickPrice(pair);
+      } else if (lower.startsWith('/callout') || /\b(callout|call out|post|tweet|thread|caption|shill)\b/.test(lower)) {
+        const enriched = await enrichPair(pair);
+        const aiText = await callGeminiBrain(text, replyText, { token: (({ pair: _p, ...r }) => r)(enriched) });
+        outText = aiText || buildCallout(pair);
+      } else if (lower.startsWith('/check') || /\b(risk|rug|audit)\b/.test(lower)) {
         outText = await buildDeepRiskReport(mint, pair);
-      } else if (!pair) {
-        outText = `No live DexScreener liquidity found yet for:\n${mint}\n\nCheck Pump.fun: https://pump.fun/coin/${mint}`;
-      } else if (lower.startsWith('/callout') || /\b(callout|post|tweet|thread|copy|write|shill|caption)\b/.test(lower)) {
-        outText = buildCallout(pair);
+      } else if (/\b(should i|worth|enter|entry|dip|wait|safe to buy|good buy)\b/.test(lower)) {
+        const enriched = await enrichPair(pair);
+        const aiText = await callGeminiBrain(text, replyText, { token: (({ pair: _p, ...r }) => r)(enriched) });
+        outText = aiText || buildEntryVerdict(enriched, amountUsd);
       } else if (lower.startsWith('/pnl') || /\b(profit|loss|pnl|buy|\$|dollar|make|2x|3x|5x|10x)\b/.test(lower)) {
         outText = computePnlBreakdown(pair, amountUsd);
       } else {
-        outText = buildLiveSnapshot(pair);
+        const enriched = await enrichPair(pair);
+        const aiText = await callGeminiBrain(text, replyText, { token: (({ pair: _p, ...r }) => r)(enriched) });
+        outText = aiText || buildLiveSnapshot(pair);
       }
 
       await tgCall(botToken, 'sendMessage', {
@@ -748,8 +729,8 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true });
     }
 
-    // Open-ended natural research question (e.g. "If I'm looking to 3x my $2 which coin will that be now")
-    const research = await answerOpenEndedResearch(text);
+    // Open-ended research question
+    const research = await answerOpenEndedResearch(text, replyText);
     await tgCall(botToken, 'sendMessage', {
       chat_id: chatId,
       text: research.text,
