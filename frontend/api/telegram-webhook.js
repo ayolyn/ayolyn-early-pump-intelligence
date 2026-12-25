@@ -27,8 +27,30 @@ function extractMint(text) {
 
 function extractTicker(text) {
   if (!text) return null;
-  const m = text.match(/\$([A-Za-z][A-Za-z0-9]{1,12})\b/);
-  return m ? m[1] : null;
+  const dollar = text.match(/\$([A-Za-z][A-Za-z0-9]{1,12})\b/);
+  if (dollar) return dollar[1];
+
+  // Also detect plain coin names/tickers when user asks for link/ca/chart/check (e.g. "Give me dsi pump link")
+  const asksLookup = /\b(link|url|ca|contract|address|mint|chart|pump|solscan|check|buy|callout|price)\b/i.test(text);
+  if (!asksLookup) return null;
+
+  const stop = new Set([
+    'give', 'me', 'the', 'a', 'an', 'of', 'for', 'to', 'on', 'in', 'is', 'my', 'your',
+    'pump', 'pumpfun', 'fun', 'link', 'url', 'ca', 'contract', 'address', 'mint', 'chart',
+    'solscan', 'dex', 'dexscreener', 'coin', 'token', 'please', 'pls', 'send', 'get',
+    'show', 'find', 'check', 'risk', 'buy', 'sell', 'callout', 'post', 'price', 'what',
+    'whats', 'how', 'much', 'if', 'want', 'looking', 'now', 'here', 'this', 'that', 'with',
+    'and', 'or', 'can', 'you', 'will', 'be', 'dollars', 'dollar', 'usd',
+  ]);
+  const tokens = text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 2 && w.length <= 15 && !/^\d+x?$/.test(w) && !stop.has(w));
+
+  return tokens.length === 1 || (tokens.length === 2 && /\blink|ca|address|mint|url\b/i.test(text))
+    ? tokens.join(' ')
+    : null;
 }
 
 function extractUsdAmount(text) {
@@ -325,7 +347,8 @@ async function answerOpenEndedResearch(userQuestion) {
       `• Flow: ${c.buys} buys / ${c.sells} sells (${c.bsRatio}x) | 5m: ${c.c5m ?? 'N/A'}% | 1h: ${c.c1h ?? 'N/A'}%\n` +
       `• Safety: ${safety}\n` +
       `• Takeaway: ${upsideNote}\n` +
-      `• CA: ${c.mint}`
+      `• CA: ${c.mint}\n` +
+      `• Pump.fun: https://pump.fun/coin/${c.mint}`
     );
   });
 
@@ -687,11 +710,23 @@ export default async function handler(req, res) {
       }
     }
 
-    // Specific coin analysis (by CA, swipe-reply, or $TICKER)
+    // Specific coin analysis (by CA, swipe-reply, or $TICKER / plain coin name)
     if (mint) {
       const pair = resolvedPair || (await fetchBestPair(mint));
       let outText = '';
-      if (lower.startsWith('/check') || /\b(risk|rug|safe|holder|audit|check)\b/.test(lower)) {
+      if (/\b(link|url|ca|contract|address)\b/.test(lower) && !/\b(pnl|profit|loss|callout|risk|rug)\b/.test(lower)) {
+        const sym = pair?.baseToken?.symbol || 'TOKEN';
+        const name = pair?.baseToken?.name || 'Unnamed';
+        const mcap = fmtUsd(Number(pair?.marketCap || pair?.fdv || 0));
+        const liq = fmtUsd(Number(pair?.liquidity?.usd || 0));
+        outText =
+          `🔗 DIRECT LINKS: $${sym} (${name})\n\n` +
+          `• Live MCap: ${mcap} | Liquidity: ${liq}\n\n` +
+          `🟣 Pump.fun:\nhttps://pump.fun/coin/${mint}\n\n` +
+          `🔎 Solscan:\nhttps://solscan.io/token/${mint}\n\n` +
+          `📈 DexScreener:\nhttps://dexscreener.com/solana/${mint}\n\n` +
+          `CA:\n${mint}`;
+      } else if (lower.startsWith('/check') || /\b(risk|rug|safe|holder|audit|check)\b/.test(lower)) {
         outText = await buildDeepRiskReport(mint, pair);
       } else if (!pair) {
         outText = `No live DexScreener liquidity found yet for:\n${mint}\n\nCheck Pump.fun: https://pump.fun/coin/${mint}`;
