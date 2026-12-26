@@ -13,15 +13,33 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Set
+from typing import Any, Dict, List, Optional, Set
 
 import httpx
 
 DEX_PROFILES_URL = "https://api.dexscreener.com/token-profiles/latest/v1"
 DEX_TOKENS_URL = "https://api.dexscreener.com/tokens/v1/solana"
 STATE_FILE = Path(os.getenv("ALERT_STATE_FILE", ".alert_state/sent_mints.json"))
+
+
+def fetch_json_with_retry(client: httpx.Client, url: str, retries: int = 3) -> Optional[Any]:
+    """GET JSON with exponential backoff so transient 429/5xx/timeouts never fail the cron job."""
+    delay = 1.5
+    for attempt in range(1, retries + 1):
+        try:
+            resp = client.get(url)
+            if resp.status_code == 200:
+                return resp.json()
+            print(f"[WARN] GET {url} returned HTTP {resp.status_code} (attempt {attempt}/{retries})")
+        except Exception as exc:
+            print(f"[WARN] GET {url} failed: {exc} (attempt {attempt}/{retries})")
+        if attempt < retries:
+            time.sleep(delay)
+            delay *= 2.0
+    return None
 
 
 def load_sent_mints() -> Set[str]:
@@ -140,10 +158,15 @@ def main() -> int:
     bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 
-    with httpx.Client(timeout=15.0) as client:
-        prof_res = client.get(DEX_PROFILES_URL)
-        prof_res.raise_for_status()
-        profiles = prof_res.json()
+    with httpx.Client(
+        timeout=20.0,
+        headers={"User-Agent": "AyolynEarlyPumpIntelligence/1.0"},
+    ) as client:
+        profiles = fetch_json_with_retry(client, DEX_PROFILES_URL)
+        if not isinstance(profiles, list):
+            print("[WARN] DexScreener profiles temporarily unavailable; skipping this cycle gracefully.")
+            return 0
+
         sol_mints = list(
             dict.fromkeys(
                 p["tokenAddress"]
@@ -156,9 +179,10 @@ def main() -> int:
             print("No Solana tokens returned from DexScreener.")
             return 0
 
-        pairs_res = client.get(f"{DEX_TOKENS_URL}/{','.join(sol_mints)}")
-        pairs_res.raise_for_status()
-        pairs = pairs_res.json()
+        pairs = fetch_json_with_retry(client, f"{DEX_TOKENS_URL}/{','.join(sol_mints)}")
+        if not isinstance(pairs, list):
+            print("[WARN] DexScreener token pairs temporarily unavailable; skipping this cycle gracefully.")
+            return 0
 
         best_by_mint: Dict[str, Dict[str, Any]] = {}
         for p in pairs if isinstance(pairs, list) else []:
